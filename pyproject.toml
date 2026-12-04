@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tensorplay-gcu"
+version = "0.1.0"
+description = "Enflame GCU device backend for TensorPlay"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { file = "LICENSE" }
+dependencies = ["tensorplay"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[project.entry-points."tensorplay.backends"]
+gcu = "tensorplay_gcu:_autoload"
+
+[project.entry-points."tensorplay.distributed.backends"]
+eccl = "tensorplay_gcu.distributed:register"
+
+[tool.setuptools]
+packages = [
+    "tensorplay_gcu",
+    "tensorplay_gcu.distributed",
+    "tensorplay_gcu.gcu",
+    "tensorplay_gcu.gcu.amp",
+    "tensorplay_gcu.gcu.autograd",
+    "tensorplay_gcu.gcu.efficient",
+    "tensorplay_gcu.gcu.inductor",
+    "tensorplay_gcu.gcu.profiler",
+]
+
+[tool.setuptools.package-data]
+"tensorplay_gcu" = ["csrc/**/*.cpp", "csrc/**/*.h", "csrc/**/*.hpp"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

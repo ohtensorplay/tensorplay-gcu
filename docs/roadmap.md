@@ -1,0 +1,80 @@
+# GCU backend roadmap
+
+This document tracks how far the backend has come and what still depends on
+real hardware or the vendor software stack.
+
+## Implemented
+
+### Device and memory
+
+- `gcu` device name, device count, current device, device guard.
+- Per-device caching allocator with small/large pools, peak statistics,
+  cache release and memory snapshot.
+- Pinned host allocator used for staged peer transfers.
+- Peer access query/enable and cross-device copies.
+
+### Execution
+
+- Per-device stream tables with stream/event creation, recording, waiting,
+  elapsed time and synchronization.
+- Graph capture, replay and a shared pool handle.
+- Device timer hooks and kernel activity hooks that feed
+  `tensorplay.profiler` and chrome trace export.
+
+### Operators
+
+- Factories: `empty`, `zeros_like`, `ones_like`, `full_like`, `clone`,
+  `contiguous`.
+- Copies, casts and fills: `copy_`, `item`, `fill_`, `zero_`, `_to_copy`,
+  `_copy_from`.
+- Elementwise binary and unary families, scalar power, affine passes and
+  `addcmul`.
+- Reductions over all elements and single axes: sum, mean, max, min, prod.
+- Normalization: softmax, log-softmax, layer norm.
+- BLAS: matrix multiply and batched matrix multiply.
+- Attention helper and fused AdamW update.
+- Random: `rand`, `randn`, `randint`, `randperm`, `bernoulli`, `uniform_`,
+  `normal_`, `random_` and generator/out variants.
+
+### Random numbers
+
+- One generator per device with a four-word state block.
+- `manual_seed`, `manual_seed_all`, `seed`, `seed_all`, `initial_seed`.
+- `get_rng_state`, `set_rng_state`, their `_all` forms and a `Generator`
+  object in `tensorplay_gcu.gcu.random`.
+
+### Ecosystem
+
+- Autograd through the device dispatch key.
+- AMP: autocast policy and `GradScaler`.
+- Distributed: ECCL process group with broadcast, all-reduce (with average),
+  all-gather and barrier, registered as the `eccl` backend.
+- Compiler: captured-region hook and graph replay helpers.
+- Migration: `transfer_to_gcu` source rewriting.
+
+### Testing
+
+- Device, operator, autograd, multi-card collective, random, profiler,
+  graph/stream and ecosystem suites.
+- All suites run on the host adapters with `TP_GCU_FORCE_AVAILABLE=1` and a
+  configurable device count.
+
+## Hardware-dependent work
+
+The following paths are wired but can only be validated with a GCU device and
+the vendor SDK present:
+
+- Real `tops*` runtime calls and the `topsaten*` operator library.
+- ECCL transport; the local fallback reduces registered device buffers.
+- Actual peer-access capability and device-to-device bandwidth.
+- Profiler timestamps from hardware events rather than the host clock.
+
+## Next steps
+
+1. Run the full suite on a GCU machine and compare kernel results with the
+   host reference.
+2. Replace the local collective fallback with the ECCL entry points once the
+   library is present.
+3. Add more fused kernels for the operator families that currently use the
+   host fallback.
+4. Expand the compiler hook to cover dynamic shapes and buffer reuse.

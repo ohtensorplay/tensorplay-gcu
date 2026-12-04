@@ -1,0 +1,221 @@
+// Elementwise kernels. Each operator is one device launch; the dispatch
+// registration below names the operators that run natively on the device.
+
+#include <algorithm>
+#include <string>
+#include <vector>
+
+#include "gcu/gcu_caching_allocator.h"
+#include "ops/aot_ops/gcu_ops.h"
+#include "gcu/gcu_functions.h"
+#include "tensorplay/ops/KernelSignatures.h"
+
+namespace tensorplay {
+namespace gcu {
+
+namespace {
+
+Tensor make_result(const Tensor& like, DType dtype) {
+    const int index = like.device().is_privateuse1()
+        ? static_cast<int>(like.device().index()) : current_device();
+    const size_t bytes = static_cast<size_t>(like.numel()) * elementSize(dtype);
+    Storage storage(bytes, &CachingAllocator::instance(), Device(DeviceType::PrivateUse1, index));
+    return Tensor(std::move(storage), like.sizes().vec(), dtype);
+}
+
+Tensor unary(const Tensor& self, UnaryOp op, double scalar = 0.0) {
+    Tensor result = make_result(self, self.dtype());
+    launch_unary(self, result, op, scalar);
+    return result;
+}
+
+DType binary_dtype(const Tensor& lhs, const Tensor& rhs, bool scalar_float = false) {
+    if (lhs.dtype() == ScalarType::Float64 || rhs.dtype() == ScalarType::Float64) {
+        return ScalarType::Float64;
+    }
+    if (scalar_float || lhs.dtype() == ScalarType::Float32 ||
+        rhs.dtype() == ScalarType::Float32) {
+        return ScalarType::Float32;
+    }
+    return lhs.dtype();
+}
+
+std::vector<int64_t> broadcast_shape(const Tensor& a, const Tensor& b) {
+    const auto as = a.sizes().vec();
+    const auto bs = b.sizes().vec();
+    std::vector<int64_t> result(std::max(as.size(), bs.size()), 1);
+    for (size_t i = 0; i < result.size(); ++i) {
+        const int64_t av = i < as.size() ? as[as.size() - result.size() + i] : 1;
+        const int64_t bv = i < bs.size() ? bs[bs.size() - result.size() + i] : 1;
+        result[i] = av == 1 ? bv : av;
+    }
+    return result;
+}
+
+Tensor binary(const Tensor& lhs, const Tensor& rhs, BinaryOp op,
+              DType dtype, double alpha = 1.0) {
+    Tensor result = make_result(lhs, dtype);
+    if (result.sizes().vec() != broadcast_shape(lhs, rhs)) {
+        const size_t bytes = static_cast<size_t>(
+            numel_of(broadcast_shape(lhs, rhs))) * elementSize(dtype);
+        const int index = lhs.device().is_privateuse1()
+            ? static_cast<int>(lhs.device().index()) : current_device();
+        Storage storage(bytes, &CachingAllocator::instance(),
+                        Device(DeviceType::PrivateUse1, index));
+        result = Tensor(std::move(storage), broadcast_shape(lhs, rhs), dtype);
+    }
+    launch_binary(lhs, rhs, result, op, alpha);
+    return result;
+}
+
+Tensor& inplace(Tensor& self, const Tensor& value) {
+    if (self.sizes().vec() != value.sizes().vec()) {
+        copy_device(self, value.expand(self.sizes().vec()));
+    } else {
+        copy_device(self, value);
+    }
+    return self;
+}
+
+Tensor abs_kernel(const Tensor& self) { return unary(self, UnaryOp::Abs); }
+Tensor neg_kernel(const Tensor& self) { return unary(self, UnaryOp::Neg); }
+Tensor exp_kernel(const Tensor& self) { return unary(self, UnaryOp::Exp); }
+Tensor log_kernel(const Tensor& self) { return unary(self, UnaryOp::Log); }
+Tensor sqrt_kernel(const Tensor& self) { return unary(self, UnaryOp::Sqrt); }
+Tensor rsqrt_kernel(const Tensor& self) { return unary(self, UnaryOp::Rsqrt); }
+Tensor sin_kernel(const Tensor& self) { return unary(self, UnaryOp::Sin); }
+Tensor cos_kernel(const Tensor& self) { return unary(self, UnaryOp::Cos); }
+Tensor tanh_kernel(const Tensor& self) { return unary(self, UnaryOp::Tanh); }
+Tensor relu_kernel(const Tensor& self) { return unary(self, UnaryOp::Relu); }
+Tensor sigmoid_kernel(const Tensor& self) { return unary(self, UnaryOp::Sigmoid); }
+Tensor erf_kernel(const Tensor& self) { return unary(self, UnaryOp::Erf); }
+Tensor ceil_kernel(const Tensor& self) { return unary(self, UnaryOp::Ceil); }
+Tensor floor_kernel(const Tensor& self) { return unary(self, UnaryOp::Floor); }
+Tensor round_kernel(const Tensor& self) { return unary(self, UnaryOp::Round); }
+Tensor sign_kernel(const Tensor& self) { return unary(self, UnaryOp::Sign); }
+Tensor reciprocal_kernel(const Tensor& self) { return unary(self, UnaryOp::Reciprocal); }
+Tensor silu_kernel(const Tensor& self) { return unary(self, UnaryOp::Silu); }
+Tensor softplus_kernel(const Tensor& self, const Scalar&, const Scalar&) {
+    return unary(self, UnaryOp::Softplus);
+}
+Tensor gelu_kernel(const Tensor& self, const std::string&) {
+    return unary(self, UnaryOp::Gelu);
+}
+
+Tensor affine_kernel(const Tensor& self, double scale, double bias) {
+    DType dtype = self.dtype();
+    if (scale != 1.0 &&
+        (dtype == ScalarType::Float16 || dtype == ScalarType::BFloat16 ||
+         dtype == ScalarType::Int32 || dtype == ScalarType::Int64)) {
+        dtype = ScalarType::Float32;
+    }
+    Tensor result = make_result(self, dtype);
+    launch_affine(self, result, scale, bias);
+    return result;
+}
+
+Tensor add_scalar_kernel(const Tensor& self, const Scalar& other, const Scalar& alpha) {
+    return affine_kernel(self, 1.0, other.toDouble() * alpha.toDouble());
+}
+
+Tensor sub_scalar_kernel(const Tensor& self, const Scalar& other, const Scalar& alpha) {
+    return affine_kernel(self, 1.0, -other.toDouble() * alpha.toDouble());
+}
+
+Tensor mul_scalar_kernel(const Tensor& self, const Scalar& other) {
+    return affine_kernel(self, other.toDouble(), 0.0);
+}
+
+Tensor div_scalar_kernel(const Tensor& self, const Scalar& other) {
+    return affine_kernel(self, 1.0 / other.toDouble(), 0.0);
+}
+
+Tensor add_kernel(const Tensor& self, const Tensor& other, const Scalar& alpha) {
+    return binary(self, other, BinaryOp::Add, binary_dtype(self, other), alpha.toDouble());
+}
+Tensor sub_kernel(const Tensor& self, const Tensor& other, const Scalar& alpha) {
+    return binary(self, other, BinaryOp::Sub, binary_dtype(self, other), alpha.toDouble());
+}
+Tensor mul_kernel(const Tensor& self, const Tensor& other) {
+    return binary(self, other, BinaryOp::Mul, binary_dtype(self, other));
+}
+Tensor div_kernel(const Tensor& self, const Tensor& other) {
+    return binary(self, other, BinaryOp::Div, binary_dtype(self, other));
+}
+Tensor pow_kernel(const Tensor& self, const Tensor& exponent) {
+    return binary(self, exponent, BinaryOp::Pow, binary_dtype(self, exponent));
+}
+Tensor pow_scalar_kernel(const Tensor& self, const Scalar& exponent) {
+    Tensor result = make_result(self, binary_dtype(self, self, true));
+    launch_pow_scalar(self, result, exponent.toDouble());
+    return result;
+}
+Tensor minimum_kernel(const Tensor& self, const Tensor& other) {
+    return binary(self, other, BinaryOp::Minimum, binary_dtype(self, other));
+}
+Tensor maximum_kernel(const Tensor& self, const Tensor& other) {
+    return binary(self, other, BinaryOp::Maximum, binary_dtype(self, other));
+}
+Tensor atan2_kernel(const Tensor& self, const Tensor& other) {
+    return binary(self, other, BinaryOp::Atan2, binary_dtype(self, other));
+}
+
+Tensor& add_inplace(Tensor& self, const Tensor& other, const Scalar& alpha) {
+    return inplace(self, add_kernel(self, other, alpha));
+}
+Tensor& sub_inplace(Tensor& self, const Tensor& other, const Scalar& alpha) {
+    return inplace(self, sub_kernel(self, other, alpha));
+}
+Tensor& mul_inplace(Tensor& self, const Tensor& other) {
+    return inplace(self, mul_kernel(self, other));
+}
+Tensor& div_inplace(Tensor& self, const Tensor& other) {
+    return inplace(self, div_kernel(self, other));
+}
+
+} // namespace
+
+namespace sig = tensorplay::kernel_signatures;
+
+TENSORPLAY_LIBRARY_IMPL(PrivateUse1, GcuElementwiseKernels) {
+    m.impl("abs", static_cast<sig::abs*>(&abs_kernel));
+    m.impl("neg", static_cast<sig::neg*>(&neg_kernel));
+    m.impl("exp", static_cast<sig::exp*>(&exp_kernel));
+    m.impl("log", static_cast<sig::log*>(&log_kernel));
+    m.impl("sqrt", static_cast<sig::sqrt*>(&sqrt_kernel));
+    m.impl("rsqrt", static_cast<sig::rsqrt*>(&rsqrt_kernel));
+    m.impl("sin", static_cast<sig::sin*>(&sin_kernel));
+    m.impl("cos", static_cast<sig::cos*>(&cos_kernel));
+    m.impl("tanh", static_cast<sig::tanh*>(&tanh_kernel));
+    m.impl("relu", static_cast<sig::relu*>(&relu_kernel));
+    m.impl("sigmoid", static_cast<sig::sigmoid*>(&sigmoid_kernel));
+    m.impl("erf", static_cast<sig::erf*>(&erf_kernel));
+    m.impl("ceil", static_cast<sig::ceil*>(&ceil_kernel));
+    m.impl("floor", static_cast<sig::floor*>(&floor_kernel));
+    m.impl("round", static_cast<sig::round*>(&round_kernel));
+    m.impl("sign", static_cast<sig::sign*>(&sign_kernel));
+    m.impl("reciprocal", static_cast<sig::reciprocal*>(&reciprocal_kernel));
+    m.impl("silu", static_cast<sig::silu*>(&silu_kernel));
+    m.impl("softplus", static_cast<sig::softplus*>(&softplus_kernel));
+    m.impl("gelu", static_cast<sig::gelu*>(&gelu_kernel));
+    m.impl("add.Tensor", static_cast<sig::add__Tensor*>(&add_kernel));
+    m.impl("add.Scalar", static_cast<sig::add__Scalar*>(&add_scalar_kernel));
+    m.impl("sub.Scalar", static_cast<sig::sub__Scalar*>(&sub_scalar_kernel));
+    m.impl("mul.Scalar", static_cast<sig::mul__Scalar*>(&mul_scalar_kernel));
+    m.impl("div.Scalar", static_cast<sig::div__Scalar*>(&div_scalar_kernel));
+    m.impl("sub.Tensor", static_cast<sig::sub__Tensor*>(&sub_kernel));
+    m.impl("mul.Tensor", static_cast<sig::mul__Tensor*>(&mul_kernel));
+    m.impl("div.Tensor", static_cast<sig::div__Tensor*>(&div_kernel));
+    m.impl("pow.Tensor_Tensor", static_cast<sig::pow__Tensor_Tensor*>(&pow_kernel));
+    m.impl("pow.Tensor_Scalar", static_cast<sig::pow__Tensor_Scalar*>(&pow_scalar_kernel));
+    m.impl("minimum", static_cast<sig::minimum*>(&minimum_kernel));
+    m.impl("maximum", static_cast<sig::maximum*>(&maximum_kernel));
+    m.impl("atan2", static_cast<sig::atan2*>(&atan2_kernel));
+    m.impl("add_.Tensor", static_cast<sig::add___Tensor*>(&add_inplace));
+    m.impl("sub_.Tensor", static_cast<sig::sub___Tensor*>(&sub_inplace));
+    m.impl("mul_.Tensor", static_cast<sig::mul___Tensor*>(&mul_inplace));
+    m.impl("div_.Tensor", static_cast<sig::div___Tensor*>(&div_inplace));
+}
+
+} // namespace gcu
+} // namespace tensorplay

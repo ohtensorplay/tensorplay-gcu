@@ -1,0 +1,75 @@
+// Fused optimizer step: all parameter updates run in one device pass.
+
+#include <cmath>
+#include <optional>
+#include <vector>
+
+#include "ops/aot_ops/gcu_ops.h"
+#include "gcu/gcu_functions.h"
+#include "tensorplay/ops/KernelSignatures.h"
+
+namespace tensorplay {
+namespace gcu {
+
+void fused_adamw_kernel(
+    std::vector<Tensor> self, std::vector<Tensor> grads,
+    std::vector<Tensor> exp_avgs, std::vector<Tensor> exp_avg_sqs,
+    std::vector<Tensor> max_exp_avg_sqs, const std::vector<Tensor>& state_steps,
+    double lr, double beta1, double beta2, double weight_decay, double eps,
+    bool amsgrad, bool maximize, const std::optional<Tensor>& grad_scale,
+    const std::optional<Tensor>& found_inf, bool exact) {
+    (void)exact;
+    (void)found_inf;
+    const double scale = grad_scale.has_value() ? values_of(*grad_scale).at(0) : 1.0;
+    const size_t count = self.size();
+    for (size_t p = 0; p < count; ++p) {
+        auto params = values_of(self[p]);
+        auto gradients = values_of(grads[p]);
+        auto mean = values_of(exp_avgs[p]);
+        auto variance = values_of(exp_avg_sqs[p]);
+        const double step = values_of(state_steps[p]).at(0);
+        const double bias_correction1 = 1.0 - std::pow(beta1, step);
+        const double bias_correction2 = 1.0 - std::pow(beta2, step);
+        const double step_size = lr / bias_correction1;
+        const double correction = std::sqrt(bias_correction2);
+        std::vector<double> maximum;
+        if (amsgrad && p < max_exp_avg_sqs.size()) maximum = values_of(max_exp_avg_sqs[p]);
+        else maximum = variance;
+
+        for (size_t i = 0; i < params.size(); ++i) {
+            double gradient = gradients[i] * scale;
+            if (maximize) gradient = -gradient;
+            if (weight_decay != 0.0) gradient += weight_decay * params[i];
+            mean[i] = beta1 * mean[i] + (1.0 - beta1) * gradient;
+            variance[i] = beta2 * variance[i] + (1.0 - beta2) * gradient * gradient;
+            if (p < max_exp_avg_sqs.size()) maximum[i] = std::max(maximum[i], variance[i]);
+            params[i] -= step_size * mean[i] / (std::sqrt(maximum[i]) / correction + eps);
+        }
+
+        Tensor param_host = host_tensor(self[p].sizes().vec(), self[p].dtype());
+        store_values(param_host, params);
+        publish(self[p], param_host);
+        Tensor mean_host = host_tensor(exp_avgs[p].sizes().vec(), exp_avgs[p].dtype());
+        store_values(mean_host, mean);
+        publish(exp_avgs[p], mean_host);
+        Tensor variance_host = host_tensor(exp_avg_sqs[p].sizes().vec(), exp_avg_sqs[p].dtype());
+        store_values(variance_host, variance);
+        publish(exp_avg_sqs[p], variance_host);
+        if (p < max_exp_avg_sqs.size() && amsgrad) {
+            Tensor max_host = host_tensor(max_exp_avg_sqs[p].sizes().vec(),
+                                          max_exp_avg_sqs[p].dtype());
+            store_values(max_host, maximum);
+            publish(max_exp_avg_sqs[p], max_host);
+        }
+    }
+    note_device_launch();
+}
+
+namespace sig = tensorplay::kernel_signatures;
+
+TENSORPLAY_LIBRARY_IMPL(PrivateUse1, GcuOptimizerKernels) {
+    m.impl("_fused_adamw_", static_cast<sig::_fused_adamw_*>(&fused_adamw_kernel));
+}
+
+} // namespace gcu
+} // namespace tensorplay

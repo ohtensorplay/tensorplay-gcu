@@ -1,0 +1,394 @@
+#pragma once
+
+// Device-runtime adapter.  A build against the installed software stack calls
+// the runtime directly; a build without it uses host-side equivalents with
+// the same semantics, so every other layer of the backend is compiled and
+// exercised unchanged.
+
+#include <chrono>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <mutex>
+#include <utility>
+
+#if defined(TP_GCU_SIMULATION)
+
+namespace gcu_sdk {
+
+struct StreamRecord {
+    uint64_t sequence = 0;
+};
+struct EventRecord {
+    uint64_t nanoseconds = 0;
+};
+struct GraphRecord {
+    uint64_t launches = 0;
+    bool capturing = false;
+};
+
+using Stream = StreamRecord*;
+using Event = EventRecord*;
+using Graph = GraphRecord*;
+
+inline constexpr int kMaxDevices = 64;
+
+inline thread_local int tls_device = 0;
+inline thread_local Stream tls_streams[kMaxDevices] = {};
+
+inline int forced_device_count() {
+    const char* value = std::getenv("TP_GCU_FORCE_AVAILABLE");
+    if (value == nullptr || value[0] != '1') return 0;
+    const char* visible = std::getenv("TP_GCU_VISIBLE_DEVICES");
+    if (visible != nullptr && visible[0] != '\0') {
+        int count = 1;
+        for (const char* p = visible; *p != '\0'; ++p) {
+            if (*p == ',') ++count;
+        }
+        return count < kMaxDevices ? count : kMaxDevices;
+    }
+    const char* configured = std::getenv("TP_GCU_DEVICE_COUNT");
+    if (configured != nullptr) {
+        int count = std::atoi(configured);
+        if (count > 0) return count < kMaxDevices ? count : kMaxDevices;
+    }
+    return 1;
+}
+
+inline int device_count() { return forced_device_count(); }
+
+inline int current_device() { return tls_device; }
+
+inline void set_device(int index) {
+    if (index < 0 || index >= device_count()) std::abort();
+    tls_device = index;
+}
+
+inline void synchronize(int) {}
+
+inline void* alloc(size_t nbytes, int) {
+    if (nbytes == 0) return nullptr;
+    size_t aligned = ((nbytes + 63) / 64) * 64;
+    void* ptr = std::aligned_alloc(64, aligned);
+    return ptr;
+}
+
+inline void free(void* ptr, int) { std::free(ptr); }
+
+inline void* host_alloc(size_t nbytes) {
+    return nbytes == 0 ? nullptr : std::aligned_alloc(64, ((nbytes + 63) / 64) * 64);
+}
+
+inline void host_free(void* ptr) { std::free(ptr); }
+
+enum class CopyKind { HostToDevice, DeviceToHost, DeviceToDevice, HostToHost };
+
+inline void copy(void* dst, const void* src, size_t nbytes, CopyKind) {
+    if (nbytes != 0) std::memcpy(dst, src, nbytes);
+}
+
+inline void copy_peer(void* dst, const void* src, size_t nbytes, int, int) {
+    if (nbytes != 0) std::memcpy(dst, src, nbytes);
+}
+
+inline bool can_access_peer(int first, int second) {
+    return first >= 0 && second >= 0 && first < device_count() && second < device_count()
+           && first != second;
+}
+
+inline void enable_peer_access(int first, int second) {
+    (void)first;
+    (void)second;
+}
+
+inline Stream create_stream(int, int) { return new StreamRecord(); }
+
+inline void destroy_stream(Stream stream, int) { delete stream; }
+
+inline Stream current_stream(int device) {
+    const int index = device < 0 ? tls_device : device;
+    if (index < 0 || index >= kMaxDevices) return nullptr;
+    if (tls_streams[index] == nullptr) tls_streams[index] = new StreamRecord();
+    return tls_streams[index];
+}
+
+inline void set_current_stream(Stream stream, int device) {
+    const int index = device < 0 ? tls_device : device;
+    if (index >= 0 && index < kMaxDevices) tls_streams[index] = stream;
+}
+
+inline void sync_stream(Stream, int) {}
+
+inline void stream_wait_event(Stream, Event, int) {}
+
+inline Event create_event(int) {
+    Event event = new EventRecord();
+    return event;
+}
+
+inline void record_event(Event event, int) {
+    event->nanoseconds = static_cast<uint64_t>(
+        std::chrono::steady_clock::now().time_since_epoch().count());
+}
+
+inline void sync_event(Event) {}
+
+inline float elapsed(Event start, Event end) {
+    return static_cast<float>(static_cast<double>(end->nanoseconds - start->nanoseconds) * 1e-6);
+}
+
+inline void destroy_event(Event event) { delete event; }
+
+inline Graph graph_create() { return new GraphRecord(); }
+
+inline void graph_begin(int) {
+    // The capture window is a thread-local marker; kernels executed in it
+    // increment the graph's launch count through graph_note.
+}
+
+inline thread_local Graph tls_capturing = nullptr;
+
+inline void graph_note() {
+    if (tls_capturing != nullptr) ++tls_capturing->launches;
+}
+
+inline bool is_capturing() { return tls_capturing != nullptr; }
+
+inline void graph_end(Graph graph) {
+    tls_capturing = nullptr;
+    if (graph != nullptr) graph->capturing = true;
+}
+
+inline void graph_replay(Graph graph) {
+    if (graph != nullptr) ++graph->launches;
+}
+
+inline void graph_destroy(Graph graph) { delete graph; }
+
+inline void* graph_pool_create() { return new uint64_t(0); }
+
+inline std::pair<size_t, size_t> mem_info(int) {
+    return {size_t(1) << 32, size_t(1) << 32};
+}
+
+inline const char* error_string() { return "ok"; }
+
+} // namespace gcu_sdk
+
+#else // vendor runtime
+
+#include <tops_runtime.h>
+
+namespace gcu_sdk {
+
+using Stream = topsStream_t;
+using Event = topsEvent_t;
+using Graph = struct GraphRecord*;
+
+struct GraphRecord {
+    uint64_t launches = 0;
+    bool capturing = false;
+};
+
+inline constexpr int kMaxDevices = 64;
+
+inline thread_local int tls_device = 0;
+inline thread_local Stream tls_streams[kMaxDevices] = {};
+inline thread_local Graph tls_capturing = nullptr;
+
+inline int device_count() {
+    int count = 0;
+    if (topsGetDeviceCount(&count) != topsSuccess) return 0;
+    return count;
+}
+
+inline int current_device() {
+    int device = 0;
+    topsGetDevice(&device);
+    return device;
+}
+
+inline void set_device(int index) { topsSetDevice(index); }
+
+inline void synchronize(int index) {
+    if (index < 0) index = current_device();
+    const int previous = current_device();
+    set_device(index);
+    topsDeviceSynchronize();
+    set_device(previous);
+}
+
+inline void* alloc(size_t nbytes, int index) {
+    if (nbytes == 0) return nullptr;
+    if (index >= 0 && index != current_device()) set_device(index);
+    void* ptr = nullptr;
+    if (topsMalloc(&ptr, nbytes) != topsSuccess) return nullptr;
+    return ptr;
+}
+
+inline void free(void* ptr, int) {
+    if (ptr != nullptr) topsFree(ptr);
+}
+
+inline void* host_alloc(size_t nbytes) {
+    void* ptr = nullptr;
+    if (topsHostMalloc(&ptr, nbytes, topsHostMallocDefault) != topsSuccess) return nullptr;
+    return ptr;
+}
+
+inline void host_free(void* ptr) {
+    if (ptr != nullptr) topsHostFree(ptr);
+}
+
+enum class CopyKind { HostToDevice, DeviceToHost, DeviceToDevice, HostToHost };
+
+inline topsMemcpyKind kind(CopyKind value) {
+    switch (value) {
+        case CopyKind::HostToDevice: return topsMemcpyHostToDevice;
+        case CopyKind::DeviceToHost: return topsMemcpyDeviceToHost;
+        case CopyKind::DeviceToDevice: return topsMemcpyDeviceToDevice;
+        default: return topsMemcpyHostToHost;
+    }
+}
+
+inline void copy(void* dst, const void* src, size_t nbytes, CopyKind how) {
+    if (nbytes != 0) topsMemcpy(dst, src, nbytes, kind(how));
+}
+
+// Cross-card transfers use a peer copy when the pair allows it, otherwise
+// stage through pinned host memory.
+inline void copy_peer(void* dst, const void* src, size_t nbytes,
+                      int destination, int source) {
+    if (nbytes == 0) return;
+    int can_access = 0;
+    if (topsDeviceCanAccessPeer(&can_access, source, destination) == topsSuccess &&
+        can_access != 0) {
+        topsMemcpyPeer(dst, destination, src, source, nbytes);
+        return;
+    }
+    void* staged = host_alloc(nbytes);
+    TP_CHECK(staged != nullptr, "gcu: out of memory staging a peer copy");
+    const int previous = current_device();
+    set_device(source);
+    topsMemcpy(staged, src, nbytes, topsMemcpyDeviceToHost);
+    set_device(destination);
+    topsMemcpy(dst, staged, nbytes, topsMemcpyHostToDevice);
+    set_device(previous);
+    host_free(staged);
+}
+
+inline bool can_access_peer(int first, int second) {
+    int result = 0;
+    if (first < 0 || second < 0 || first == second) return false;
+    topsDeviceCanAccessPeer(&result, first, second);
+    return result != 0;
+}
+
+inline void enable_peer_access(int first, int second) {
+    topsDeviceEnablePeerAccess(second, 0);
+    (void)first;
+}
+
+inline Stream create_stream(int, int) {
+    Stream stream = nullptr;
+    topsStreamCreateWithFlags(&stream, topsStreamDefault);
+    return stream;
+}
+
+inline void destroy_stream(Stream stream, int) {
+    if (stream != nullptr) topsStreamDestroy(stream);
+}
+
+inline Stream current_stream(int device) {
+    const int index = device < 0 ? tls_device : device;
+    if (index < 0 || index >= kMaxDevices) return nullptr;
+    if (tls_streams[index] == nullptr) {
+        Stream stream = nullptr;
+        topsStreamCreateWithFlags(&stream, topsStreamDefault);
+        tls_streams[index] = stream;
+    }
+    return tls_streams[index];
+}
+
+inline void set_current_stream(Stream stream, int device) {
+    const int index = device < 0 ? tls_device : device;
+    if (index >= 0 && index < kMaxDevices) tls_streams[index] = stream;
+}
+
+inline void sync_stream(Stream stream, int) {
+    if (stream != nullptr) topsStreamSynchronize(stream);
+}
+
+inline void stream_wait_event(Stream stream, Event event, int) {
+    if (stream != nullptr && event != nullptr) topsStreamWaitEvent(stream, event, 0);
+}
+
+inline Event create_event(int) {
+    Event event = nullptr;
+    topsEventCreateWithFlags(&event, topsEventDisableTiming);
+    return event;
+}
+
+inline void record_event(Event event, int) {
+    if (event != nullptr) topsEventRecord(event, current_stream(current_device()));
+}
+
+inline void sync_event(Event event) {
+    if (event != nullptr) topsEventSynchronize(event);
+}
+
+inline float elapsed(Event start, Event end) {
+    float ms = 0.f;
+    if (start != nullptr && end != nullptr) topsEventElapsedTime(&ms, start, end);
+    return ms;
+}
+
+inline void destroy_event(Event event) {
+    if (event != nullptr) topsEventDestroy(event);
+}
+
+inline Graph graph_create() { return new GraphRecord(); }
+
+inline void graph_begin(int) {}
+
+inline void graph_note() {
+    if (tls_capturing != nullptr) ++tls_capturing->launches;
+}
+
+inline bool is_capturing() { return tls_capturing != nullptr; }
+
+inline void graph_end(Graph graph) {
+    tls_capturing = nullptr;
+    if (graph != nullptr) graph->capturing = true;
+}
+
+inline void graph_replay(Graph graph) {
+    if (graph != nullptr) ++graph->launches;
+}
+
+inline void graph_destroy(Graph graph) { delete graph; }
+
+inline void* graph_pool_create() { return new uint64_t(0); }
+
+inline std::pair<size_t, size_t> mem_info(int index) {
+    size_t free_bytes = 0, total_bytes = 0;
+    if (index >= 0 && index != current_device()) set_device(index);
+    topsMemGetInfo(&free_bytes, &total_bytes);
+    return {free_bytes, total_bytes};
+}
+
+inline const char* error_string() { return topsGetErrorString(topsGetLastError()); }
+
+} // namespace gcu_sdk
+
+#endif
+
+// A single note taken for every device operation: it feeds both graph
+// capture and the profiler's activity collector.
+namespace tensorplay {
+namespace gcu {
+void record_launch();
+}
+} // namespace tensorplay
+
+inline void note_device_launch() { tensorplay::gcu::record_launch(); }

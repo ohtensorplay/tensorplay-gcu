@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/enflame.png" alt="燧原科技" width="300">
+</p>
+
 # TensorPlay 燧原 GCU 后端
 
 `tensorplay-gcu` 是面向燧原 GCU 加速器的完整设备后端。它占用 TensorPlay 的树外设备槽，

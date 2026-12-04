@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/enflame.png" alt="Enflame" width="300">
+</p>
+
 # TensorPlay GCU backend
 
 `tensorplay-gcu` is a complete device backend for the Enflame GCU accelerator.

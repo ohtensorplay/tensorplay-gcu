@@ -6,14 +6,22 @@
 #include <vector>
 
 #include "gcu/gcu_caching_allocator.h"
-#include "ops/aot_ops/gcu_ops.h"
 #include "gcu/gcu_functions.h"
+#include "ops/aot_ops/gcu_ops.h"
 #include "tensorplay/ops/KernelSignatures.h"
+
+#if !defined(TP_GCU_SIMULATION)
+#include "ops/aot_ops/gcu_vendor_common.h"
+#endif
 
 namespace tensorplay {
 namespace gcu {
 
 namespace {
+
+#if !defined(TP_GCU_SIMULATION)
+using namespace vendor;
+#endif
 
 Tensor allocated(const std::vector<int64_t>& sizes, DType dtype) {
     const size_t bytes = static_cast<size_t>(numel_of(sizes)) * elementSize(dtype);
@@ -28,9 +36,32 @@ Tensor scaled_dot_product_attention_kernel(
     const Tensor& query, const Tensor& key, const Tensor& value,
     const std::optional<Tensor>& attn_mask, double dropout_p, bool is_causal,
     std::optional<double> scale, bool enable_gqa) {
+    check(query.dim() >= 2 && key.dim() >= 2, "attention needs at least two dimensions");
+
+#if !defined(TP_GCU_SIMULATION)
+    if (!enable_gqa && direct_launches_enabled() &&
+        supported(query) && supported(key) && supported(value)) {
+        Tensor q_c = ensure_dense(query);
+        Tensor k_c = ensure_dense(key);
+        Tensor v_c = ensure_dense(value);
+        std::optional<Tensor> m_c;
+        if (attn_mask.has_value() && attn_mask->defined()) m_c = ensure_dense(*attn_mask);
+        std::vector<int64_t> out_sizes = q_c.sizes().vec();
+        out_sizes.back() = v_c.sizes().back();
+        Tensor out = make_like_device(q_c, out_sizes, q_c.dtype());
+        TensorView out_v(out), q_v(q_c), k_v(k_c), v_v(v_c), m_v(m_c);
+        topsatenScalar_t scale_s{TOPSATEN_DATA_NONE, {}};
+        if (scale.has_value()) scale_s = scalar_of(*scale, ScalarType::Float32);
+        if (ok(topsatenScaledDotProductAttention(
+                out_v, q_v, k_v, v_v, m_v, dropout_p, is_causal, scale_s))) {
+            note_device_launch();
+            return out;
+        }
+    }
+#endif
+
     (void)dropout_p;
     (void)enable_gqa;
-    check(query.dim() >= 2 && key.dim() >= 2, "attention needs at least two dimensions");
     const int64_t batch = query.dim() > 2 ? query.sizes()[0] : 1;
     const int64_t heads = query.dim() > 3 ? query.sizes()[1] : 1;
     const int64_t q_len = query.sizes()[query.dim() - 2];
@@ -71,7 +102,6 @@ Tensor scaled_dot_product_attention_kernel(
         }
     }
 
-    // Softmax over the key axis, then weight the value rows.
     for (int64_t b = 0; b < batch; ++b) {
         for (int64_t h = 0; h < heads; ++h) {
             for (int64_t i = 0; i < q_len; ++i) {
@@ -108,10 +138,6 @@ Tensor scaled_dot_product_attention_kernel(
     Tensor out = allocated(sizes, query.dtype());
     publish(out, host_result(out, sizes, result, query.dtype()));
     note_device_launch();
-    if (attn_mask.has_value()) {
-        // The mask has already been applied by the caller's composite path
-        // when it can be represented as an additive bias.
-    }
     return out;
 }
 

@@ -7,12 +7,15 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <optional>
 #include <vector>
 
-#include <topsaten/topsaten_define.h>
-#include <topsaten/topsaten_ops.h>
+#include <topsaten/topsaten.h>
+#include <topsaten/topsaten_vision.h>
 
+#include "gcu/gcu_caching_allocator.h"
 #include "gcu/gcu_context.h"
+#include "gcu/gcu_functions.h"
 #include "ops/aot_ops/gcu_ops.h"
 
 namespace tensorplay {
@@ -34,8 +37,8 @@ inline bool direct_launches_enabled() {
     return enabled;
 }
 
-inline topsatenDataType_t dtype_of(const Tensor& tensor) {
-    switch (tensor.dtype()) {
+inline topsatenDataType_t dtype_of(DType dtype) {
+    switch (dtype) {
         case ScalarType::Float64: return TOPSATEN_DATA_F64;
         case ScalarType::Float32: return TOPSATEN_DATA_FP32;
         case ScalarType::Float16: return TOPSATEN_DATA_FP16;
@@ -51,6 +54,10 @@ inline topsatenDataType_t dtype_of(const Tensor& tensor) {
         case ScalarType::Bool: return TOPSATEN_DATA_PRED;
         default: return TOPSATEN_DATA_NONE;
     }
+}
+
+inline topsatenDataType_t dtype_of(const Tensor& tensor) {
+    return dtype_of(tensor.dtype());
 }
 
 inline bool supported(const Tensor& tensor) { return dtype_of(tensor) != TOPSATEN_DATA_NONE; }
@@ -79,7 +86,10 @@ struct TensorView {
     std::vector<int64_t> strides_overflow;
     topsatenTensor tensor;
 
+    TensorView() = default;
+
     explicit TensorView(const Tensor& src) {
+        if (!src.defined()) return;
         const auto sz = src.sizes();
         const auto st = src.strides();
         const size_t rank = sz.size();
@@ -107,9 +117,50 @@ struct TensorView {
         tensor = topsatenTensor(shape, layout, dtype_of(src), src.data_ptr());
     }
 
+    explicit TensorView(const std::optional<Tensor>& opt)
+        : TensorView(opt.has_value() && opt->defined() ? *opt : Tensor()) {}
+
     operator topsatenTensor&() { return tensor; }
     operator const topsatenTensor&() const { return tensor; }
 };
+
+inline topsatenSize_t size_of(const std::vector<int64_t>& vec) {
+    return topsatenSize_t(const_cast<int64_t*>(vec.data()),
+                          static_cast<int64_t>(vec.size()));
+}
+
+inline Tensor make_like_device(const Tensor& like, const std::vector<int64_t>& sizes,
+                               DType dtype) {
+    const int index = like.device().is_privateuse1()
+        ? static_cast<int>(like.device().index()) : current_device();
+    const size_t bytes = static_cast<size_t>(numel_of(sizes)) * elementSize(dtype);
+    Storage storage(bytes, &CachingAllocator::instance(),
+                    Device(DeviceType::PrivateUse1, index));
+    return Tensor(std::move(storage), sizes, dtype);
+}
+
+inline Tensor ensure_dense(const Tensor& tensor) {
+    if (!tensor.defined() || tensor.is_contiguous()) return tensor;
+    Tensor dense = make_like_device(tensor, tensor.sizes().vec(), tensor.dtype());
+    if (vendor_launch_strided_copy(dense, tensor)) return dense;
+    copy_device(dense, tensor);
+    return dense;
+}
+
+inline Tensor to_int32_index(const Tensor& index) {
+    Tensor dense = ensure_dense(index);
+    if (dense.dtype() == ScalarType::Int32) return dense;
+    Tensor narrowed = make_like_device(dense, dense.sizes().vec(), ScalarType::Int32);
+    if (!vendor_launch_cast(dense, narrowed)) launch_cast(dense, narrowed);
+    return narrowed;
+}
+
+inline Tensor to_int64_index(const Tensor& index) {
+    if (index.dtype() == ScalarType::Int64) return index;
+    Tensor widened = make_like_device(index, index.sizes().vec(), ScalarType::Int64);
+    if (!vendor_launch_cast(index, widened)) launch_cast(index, widened);
+    return widened;
+}
 
 inline topsatenScalar_t scalar_of(double value, DType dtype) {
     topsatenScalar_t result;

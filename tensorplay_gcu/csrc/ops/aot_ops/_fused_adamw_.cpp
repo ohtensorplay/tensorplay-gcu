@@ -2,24 +2,53 @@
 
 #include <cmath>
 #include <optional>
+#include <tuple>
 #include <vector>
 
-#include "ops/aot_ops/gcu_ops.h"
 #include "gcu/gcu_functions.h"
+#include "ops/aot_ops/gcu_ops.h"
 #include "tensorplay/ops/KernelSignatures.h"
+
+#if !defined(TP_GCU_SIMULATION)
+#include "ops/aot_ops/gcu_vendor_common.h"
+#endif
 
 namespace tensorplay {
 namespace gcu {
 
-void fused_adamw_kernel(
-    std::vector<Tensor> self, std::vector<Tensor> grads,
-    std::vector<Tensor> exp_avgs, std::vector<Tensor> exp_avg_sqs,
-    std::vector<Tensor> max_exp_avg_sqs, const std::vector<Tensor>& state_steps,
+namespace {
+
+#if !defined(TP_GCU_SIMULATION)
+using namespace vendor;
+
+struct TensorListView {
+    std::vector<TensorView> storage;
+    std::vector<topsatenTensor> views;
+
+    explicit TensorListView(const std::vector<Tensor>& list) {
+        storage.reserve(list.size());
+        views.reserve(list.size());
+        for (const auto& t : list) {
+            storage.emplace_back(t);
+            views.push_back(storage.back().tensor);
+        }
+    }
+};
+
+bool all_contiguous_supported(const std::vector<Tensor>& list) {
+    for (const auto& t : list) {
+        if (!t.defined() || !supported(t) || !t.is_contiguous()) return false;
+    }
+    return true;
+}
+#endif
+
+void fused_adamw_host(
+    std::vector<Tensor>& self, std::vector<Tensor>& grads,
+    std::vector<Tensor>& exp_avgs, std::vector<Tensor>& exp_avg_sqs,
+    std::vector<Tensor>& max_exp_avg_sqs, const std::vector<Tensor>& state_steps,
     double lr, double beta1, double beta2, double weight_decay, double eps,
-    bool amsgrad, bool maximize, const std::optional<Tensor>& grad_scale,
-    const std::optional<Tensor>& found_inf, bool exact) {
-    (void)exact;
-    (void)found_inf;
+    bool amsgrad, bool maximize, const std::optional<Tensor>& grad_scale) {
     const double scale = grad_scale.has_value() ? values_of(*grad_scale).at(0) : 1.0;
     const size_t count = self.size();
     for (size_t p = 0; p < count; ++p) {
@@ -65,10 +94,82 @@ void fused_adamw_kernel(
     note_device_launch();
 }
 
+} // namespace
+
+void fused_adamw_kernel(
+    std::vector<Tensor> self, std::vector<Tensor> grads,
+    std::vector<Tensor> exp_avgs, std::vector<Tensor> exp_avg_sqs,
+    std::vector<Tensor> max_exp_avg_sqs, const std::vector<Tensor>& state_steps,
+    double lr, double beta1, double beta2, double weight_decay, double eps,
+    bool amsgrad, bool maximize, const std::optional<Tensor>& grad_scale,
+    const std::optional<Tensor>& found_inf, bool exact) {
+    (void)exact;
+#if !defined(TP_GCU_SIMULATION)
+    if (direct_launches_enabled() && !self.empty() &&
+        all_contiguous_supported(self) && all_contiguous_supported(grads) &&
+        all_contiguous_supported(exp_avgs) && all_contiguous_supported(exp_avg_sqs) &&
+        (!amsgrad || all_contiguous_supported(max_exp_avg_sqs)) &&
+        all_contiguous_supported(state_steps)) {
+        TensorListView p_v(self), g_v(grads), m_v(exp_avgs), v_v(exp_avg_sqs),
+            mv_v(max_exp_avg_sqs), st_v(state_steps);
+        TensorView gs_v(grad_scale), fi_v(found_inf);
+        auto outs = std::forward_as_tuple(
+            p_v.views, g_v.views, m_v.views, v_v.views, mv_v.views);
+        if (ok(topsatenFusedAdamw(outs, p_v.views, g_v.views, m_v.views, v_v.views,
+                                  mv_v.views, st_v.views, lr, beta1, beta2,
+                                  weight_decay, eps, amsgrad, maximize, gs_v, fi_v))) {
+            note_device_launch();
+            return;
+        }
+    }
+#endif
+    (void)found_inf;
+    fused_adamw_host(self, grads, exp_avgs, exp_avg_sqs, max_exp_avg_sqs,
+                     state_steps, lr, beta1, beta2, weight_decay, eps,
+                     amsgrad, maximize, grad_scale);
+}
+
+void fused_adamw_tensor_lr_kernel(
+    std::vector<Tensor> self, std::vector<Tensor> grads,
+    std::vector<Tensor> exp_avgs, std::vector<Tensor> exp_avg_sqs,
+    std::vector<Tensor> max_exp_avg_sqs, const std::vector<Tensor>& state_steps,
+    const Tensor& lr, double beta1, double beta2, double weight_decay, double eps,
+    bool amsgrad, bool maximize, const std::optional<Tensor>& grad_scale,
+    const std::optional<Tensor>& found_inf, bool exact) {
+    (void)exact;
+#if !defined(TP_GCU_SIMULATION)
+    if (direct_launches_enabled() && !self.empty() && lr.device().is_privateuse1() &&
+        supported(lr) && all_contiguous_supported(self) &&
+        all_contiguous_supported(grads) && all_contiguous_supported(exp_avgs) &&
+        all_contiguous_supported(exp_avg_sqs) &&
+        (!amsgrad || all_contiguous_supported(max_exp_avg_sqs)) &&
+        all_contiguous_supported(state_steps)) {
+        TensorListView p_v(self), g_v(grads), m_v(exp_avgs), v_v(exp_avg_sqs),
+            mv_v(max_exp_avg_sqs), st_v(state_steps);
+        TensorView lr_v(lr), gs_v(grad_scale), fi_v(found_inf);
+        auto outs = std::forward_as_tuple(
+            p_v.views, g_v.views, m_v.views, v_v.views, mv_v.views);
+        if (ok(topsatenFusedAdamw(outs, p_v.views, g_v.views, m_v.views, v_v.views,
+                                  mv_v.views, st_v.views, lr_v, beta1, beta2,
+                                  weight_decay, eps, amsgrad, maximize, gs_v, fi_v))) {
+            note_device_launch();
+            return;
+        }
+    }
+#endif
+    const double lr_val = lr.device().is_privateuse1() ? values_of(lr).at(0) : lr.item().toDouble();
+    fused_adamw_kernel(std::move(self), std::move(grads), std::move(exp_avgs),
+                       std::move(exp_avg_sqs), std::move(max_exp_avg_sqs),
+                       state_steps, lr_val, beta1, beta2, weight_decay, eps,
+                       amsgrad, maximize, grad_scale, found_inf, exact);
+}
+
 namespace sig = tensorplay::kernel_signatures;
 
 TENSORPLAY_LIBRARY_IMPL(PrivateUse1, GcuOptimizerKernels) {
     m.impl("_fused_adamw_", static_cast<sig::_fused_adamw_*>(&fused_adamw_kernel));
+    m.impl("_fused_adamw_.tensor_lr",
+           static_cast<sig::_fused_adamw___tensor_lr*>(&fused_adamw_tensor_lr_kernel));
 }
 
 } // namespace gcu

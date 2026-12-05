@@ -319,22 +319,31 @@ bool vendor_launch_matmul(const Tensor& a, const Tensor& b, Tensor& out,
     if (!direct_launches_enabled()) return false;
     if (!supported(a) || !supported(b) || !supported(out)) return false;
     if (transpose_a || transpose_b) return false;
-    if (!a.is_contiguous() || !b.is_contiguous() || !out.is_contiguous()) return false;
+    if (!out.is_contiguous()) return false;
     TensorView lhs(a);
     TensorView rhs(b);
     TensorView result(out);
-    return ok(topsatenMatmul(result, lhs, rhs));
+    if (ok(topsatenMatmul(result, lhs, rhs))) return true;
+    Tensor ac = ensure_contiguous(a);
+    Tensor bc = ensure_contiguous(b);
+    TensorView lhs_c(ac);
+    TensorView rhs_c(bc);
+    return ok(topsatenMatmul(result, lhs_c, rhs_c));
 }
 
 bool vendor_launch_batched_matmul(const Tensor& a, const Tensor& b, Tensor& out) {
     if (!direct_launches_enabled()) return false;
     if (!supported(a) || !supported(b) || !supported(out)) return false;
-    if (!a.is_contiguous() || !b.is_contiguous() || !out.is_contiguous()) return false;
-    if (a.dim() != 3) return false;
+    if (!out.is_contiguous() || a.dim() != 3 || b.dim() != 3) return false;
     TensorView lhs(a);
     TensorView rhs(b);
     TensorView result(out);
-    return ok(topsatenBmm(result, lhs, rhs));
+    if (ok(topsatenBmm(result, lhs, rhs))) return true;
+    Tensor ac = ensure_contiguous(a);
+    Tensor bc = ensure_contiguous(b);
+    TensorView lhs_c(ac);
+    TensorView rhs_c(bc);
+    return ok(topsatenBmm(result, lhs_c, rhs_c));
 }
 
 bool vendor_launch_layer_norm(const Tensor& input, const Tensor& weight,

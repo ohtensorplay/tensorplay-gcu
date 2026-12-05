@@ -7,6 +7,7 @@
 #include <utility>
 #include <vector>
 
+#include "CpuFallback.h"
 #include "Dispatcher.h"
 #include "gcu/gcu_caching_allocator.h"
 #include "ops/aot_ops/gcu_ops.h"
@@ -14,6 +15,10 @@
 #include "gcu/gcu_rng.h"
 #include "TensorImpl.h"
 #include "tensorplay/ops/KernelSignatures.h"
+
+#if !defined(TP_GCU_SIMULATION)
+#include "ops/aot_ops/gcu_vendor_common.h"
+#endif
 
 namespace tensorplay {
 namespace gcu {
@@ -86,14 +91,62 @@ Tensor& generate_in_place(Tensor& self, Draw draw) {
 double uniform_value(DeviceRng& rng) { return rng.uniform(); }
 double normal_value(DeviceRng& rng) { return rng.normal(); }
 
+#if !defined(TP_GCU_SIMULATION)
+using namespace topsaten;
+
+topsatenGenerator_t make_vendor_gen(int index) {
+    topsatenGenerator_t gen{};
+    gen.seed = device_rng(index).next_u64();
+    gen.offset = 0;
+    return gen;
+}
+
+topsatenPhiloxState_t make_philox_state(int index) {
+    topsatenPhiloxState_t state{};
+    state.seed.val = device_rng(index).next_u64();
+    state.offset.val = 0;
+    state.offset_intragraph = 0;
+    state.captured = false;
+    return state;
+}
+#endif
+
 Tensor rand_impl(const std::vector<int64_t>& sizes, std::optional<DType> dtype,
                  std::optional<Device> device) {
-    return generate(sizes, float_dtype(dtype), index_of(device), uniform_value);
+    const DType dt = float_dtype(dtype);
+    const int idx = index_of(device);
+#if !defined(TP_GCU_SIMULATION)
+    if (vendor::direct_launches_enabled() && vendor::dtype_of(dt) != TOPSATEN_DATA_NONE) {
+        Tensor result = make_on(sizes, dt, idx);
+        if (result.numel() == 0) return result;
+        vendor::TensorView out_v(result);
+        auto state = make_philox_state(idx);
+        if (vendor::ok(topsatenRngUniform(out_v, 0.0, 1.0, state))) {
+            note_device_launch();
+            return result;
+        }
+    }
+#endif
+    return generate(sizes, dt, idx, uniform_value);
 }
 
 Tensor randn_impl(const std::vector<int64_t>& sizes, std::optional<DType> dtype,
                   std::optional<Device> device) {
-    return generate(sizes, float_dtype(dtype), index_of(device), normal_value);
+    const DType dt = float_dtype(dtype);
+    const int idx = index_of(device);
+#if !defined(TP_GCU_SIMULATION)
+    if (vendor::direct_launches_enabled() && vendor::dtype_of(dt) != TOPSATEN_DATA_NONE) {
+        Tensor result = make_on(sizes, dt, idx);
+        if (result.numel() == 0) return result;
+        vendor::TensorView out_v(result);
+        auto gen = make_vendor_gen(idx);
+        if (vendor::ok(topsatenNormal(out_v, 0.0, 1.0, gen))) {
+            note_device_launch();
+            return result;
+        }
+    }
+#endif
+    return generate(sizes, dt, idx, normal_value);
 }
 
 Tensor randint_impl(int64_t low, int64_t high, const std::vector<int64_t>& sizes,
@@ -334,6 +387,19 @@ Tensor& bernoulli_tensor_kernel(Tensor& self, const Tensor& p, std::optional<Gen
 }
 
 Tensor& uniform_kernel(Tensor& self, double from, double to, std::optional<Generator>) {
+#if !defined(TP_GCU_SIMULATION)
+    if (vendor::direct_launches_enabled() && vendor::supported(self) && self.is_contiguous()) {
+        if (self.numel() == 0) return self;
+        const int idx = self.device().is_privateuse1()
+            ? static_cast<int>(self.device().index()) : current_device();
+        vendor::TensorView self_v(self);
+        auto state = make_philox_state(idx);
+        if (vendor::ok(topsatenRngUniform(self_v, from, to, state))) {
+            note_device_launch();
+            return self;
+        }
+    }
+#endif
     const double span = to - from;
     return generate_in_place(self, [from, span](DeviceRng& rng) {
         return from + rng.uniform() * span;
@@ -341,9 +407,84 @@ Tensor& uniform_kernel(Tensor& self, double from, double to, std::optional<Gener
 }
 
 Tensor& normal_kernel(Tensor& self, double mean, double std, std::optional<Generator>) {
+#if !defined(TP_GCU_SIMULATION)
+    if (vendor::direct_launches_enabled() && vendor::supported(self) && self.is_contiguous()) {
+        if (self.numel() == 0) return self;
+        const int idx = self.device().is_privateuse1()
+            ? static_cast<int>(self.device().index()) : current_device();
+        vendor::TensorView self_v(self);
+        auto gen = make_vendor_gen(idx);
+        if (vendor::ok(topsatenNormal(self_v, mean, std, gen))) {
+            note_device_launch();
+            return self;
+        }
+    }
+#endif
     return generate_in_place(self, [mean, std](DeviceRng& rng) {
         return mean + std * rng.normal();
     });
+}
+
+Tensor& exponential_kernel(Tensor& self, double lambd, std::optional<Generator> generator) {
+#if !defined(TP_GCU_SIMULATION)
+    if (vendor::direct_launches_enabled() && vendor::supported(self) && self.is_contiguous()) {
+        if (self.numel() == 0) return self;
+        const int idx = self.device().is_privateuse1()
+            ? static_cast<int>(self.device().index()) : current_device();
+        vendor::TensorView self_v(self);
+        auto gen = make_vendor_gen(idx);
+        if (vendor::ok(topsatenExponential(self_v, lambd, gen))) {
+            note_device_launch();
+            return self;
+        }
+    }
+#endif
+    return cpu_fallback::kernel<"exponential_", tensorplay::kernel_signatures::exponential_>(
+        self, lambd, generator);
+}
+
+Tensor multinomial_kernel(const Tensor& self, int64_t num_samples, bool replacement,
+                          std::optional<Generator> generator) {
+#if !defined(TP_GCU_SIMULATION)
+    if (vendor::direct_launches_enabled() && vendor::supported(self) &&
+        (self.dim() == 1 || self.dim() == 2) && num_samples > 0) {
+        Tensor in_c = vendor::ensure_dense(self);
+        const int idx = in_c.device().is_privateuse1()
+            ? static_cast<int>(in_c.device().index()) : current_device();
+        std::vector<int64_t> out_sizes = in_c.dim() == 1
+            ? std::vector<int64_t>{num_samples}
+            : std::vector<int64_t>{in_c.sizes()[0], num_samples};
+        const DType out_dt = vendor::is_gcu300() ? ScalarType::Int32 : ScalarType::Int64;
+        Tensor out = vendor::make_like_device(in_c, out_sizes, out_dt);
+        vendor::TensorView out_v(out), in_v(in_c);
+        auto gen = make_vendor_gen(idx);
+        if (vendor::ok(topsatenMultinomial(out_v, in_v, num_samples, replacement, gen))) {
+            note_device_launch();
+            return vendor::is_gcu300() ? vendor::to_int64_index(out) : out;
+        }
+    }
+#endif
+    return cpu_fallback::kernel<"multinomial", tensorplay::kernel_signatures::multinomial>(
+        self, num_samples, replacement, generator);
+}
+
+Tensor poisson_kernel(const Tensor& self, std::optional<Generator> generator) {
+#if !defined(TP_GCU_SIMULATION)
+    if (vendor::direct_launches_enabled() && vendor::supported(self)) {
+        Tensor in_c = vendor::ensure_dense(self);
+        const int idx = in_c.device().is_privateuse1()
+            ? static_cast<int>(in_c.device().index()) : current_device();
+        Tensor out = vendor::make_like_device(in_c, in_c.sizes().vec(), in_c.dtype());
+        vendor::TensorView out_v(out), in_v(in_c);
+        auto gen = make_vendor_gen(idx);
+        if (vendor::ok(topsatenPoisson(out_v, in_v, gen))) {
+            note_device_launch();
+            return out;
+        }
+    }
+#endif
+    return cpu_fallback::kernel<"poisson", tensorplay::kernel_signatures::poisson>(
+        self, generator);
 }
 
 Tensor& random_kernel(Tensor& self, std::optional<Generator>) {
@@ -399,6 +540,9 @@ TENSORPLAY_LIBRARY_IMPL(PrivateUse1, GcuRandomKernels) {
     m.impl("bernoulli_.Tensor", static_cast<sig::bernoulli___Tensor*>(&bernoulli_tensor_kernel));
     m.impl("uniform_", static_cast<sig::uniform_*>(&uniform_kernel));
     m.impl("normal_", static_cast<sig::normal_*>(&normal_kernel));
+    m.impl("exponential_", static_cast<sig::exponential_*>(&exponential_kernel));
+    m.impl("multinomial", static_cast<sig::multinomial*>(&multinomial_kernel));
+    m.impl("poisson", static_cast<sig::poisson*>(&poisson_kernel));
     m.impl("random_", static_cast<sig::random_*>(&random_kernel));
     m.impl("random_.from", static_cast<sig::random___from*>(&random_from_kernel));
 }

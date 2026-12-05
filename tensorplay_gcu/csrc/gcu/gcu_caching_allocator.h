@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <map>
 #include <mutex>
+#include <utility>
 
 #include "Allocator.h"
 
@@ -35,14 +36,15 @@ private:
     CachingAllocator() = default;
 
     struct Pool {
-        std::multimap<size_t, void*> blocks;
+        std::multimap<size_t, void*> small_blocks;
+        std::multimap<size_t, void*> large_blocks;
         int64_t allocated = 0;
         int64_t reserved = 0;
         int64_t peak_allocated = 0;
         int64_t peak_reserved = 0;
     };
 
-    void* take(int index, size_t nbytes) const;
+    std::pair<void*, size_t> take(int index, size_t nbytes) const;
     void drain(int index) const;
 
     mutable std::mutex mutex_;

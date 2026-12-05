@@ -91,6 +91,10 @@ inline void copy(void* dst, const void* src, size_t nbytes, CopyKind) {
     if (nbytes != 0) std::memcpy(dst, src, nbytes);
 }
 
+inline void copy_async(void* dst, const void* src, size_t nbytes, CopyKind, Stream = nullptr) {
+    if (nbytes != 0) std::memcpy(dst, src, nbytes);
+}
+
 inline void copy_peer(void* dst, const void* src, size_t nbytes, int, int) {
     if (nbytes != 0) std::memcpy(dst, src, nbytes);
 }
@@ -284,6 +288,10 @@ inline void copy(void* dst, const void* src, size_t nbytes, CopyKind how) {
     if (nbytes != 0) topsMemcpy(dst, src, nbytes, kind(how));
 }
 
+inline void copy_async(void* dst, const void* src, size_t nbytes, CopyKind how, Stream stream = nullptr) {
+    if (nbytes != 0) topsMemcpyAsync(dst, src, nbytes, kind(how), stream);
+}
+
 // Cross-card transfers use a peer copy when the pair allows it, otherwise
 // stage through pinned host memory.
 inline void copy_peer(void* dst, const void* src, size_t nbytes,
@@ -418,17 +426,33 @@ struct DeviceProperties {
 
 inline bool device_properties(int index, DeviceProperties& out) {
     if (index < 0) index = current_device();
-    if (index < 0 || index >= device_count()) return false;
+    if (index < 0 || index >= kMaxDevices || index >= device_count()) return false;
+    static std::mutex cache_mutex;
+    static bool cached[kMaxDevices] = {};
+    static DeviceProperties cache[kMaxDevices] = {};
+    {
+        std::lock_guard<std::mutex> lock(cache_mutex);
+        if (cached[index]) {
+            out = cache[index];
+            return true;
+        }
+    }
     topsDeviceProp_t prop{};
     if (topsGetDeviceProperties(&prop, index) != topsSuccess) return false;
-    std::memset(&out, 0, sizeof(out));
-    std::strncpy(out.name, prop.name, sizeof(out.name) - 1);
-    out.total_memory = static_cast<int64_t>(prop.totalGlobalMem);
-    out.major = prop.major;
-    out.minor = prop.minor;
-    out.multi_processor_count = prop.multiProcessorCount;
-    out.max_threads_per_multi_processor = prop.maxThreadsPerMultiProcessor;
-    out.sip_count = prop.sipCount;
+    DeviceProperties parsed{};
+    std::strncpy(parsed.name, prop.name, sizeof(parsed.name) - 1);
+    parsed.total_memory = static_cast<int64_t>(prop.totalGlobalMem);
+    parsed.major = prop.major;
+    parsed.minor = prop.minor;
+    parsed.multi_processor_count = prop.multiProcessorCount;
+    parsed.max_threads_per_multi_processor = prop.maxThreadsPerMultiProcessor;
+    parsed.sip_count = prop.sipCount;
+    {
+        std::lock_guard<std::mutex> lock(cache_mutex);
+        cache[index] = parsed;
+        cached[index] = true;
+    }
+    out = parsed;
     return true;
 }
 

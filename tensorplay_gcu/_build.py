@@ -104,12 +104,12 @@ def _run(command: list[str], name: str, verbose: bool) -> None:
 
 
 def _native_headers() -> list[str]:
-    found = []
-    for directory in (_CSRC, _GCU):
-        for entry in sorted(os.listdir(directory)):
-            if entry.endswith((".h", ".hpp")):
-                found.append(os.path.join(directory, entry))
-    return found
+    return sorted(
+        os.path.join(root, entry)
+        for root, _, files in os.walk(_CSRC)
+        for entry in files
+        if entry.endswith((".h", ".hpp"))
+    )
 
 
 def _key(sources: Sequence[str], flags: str, headers: Sequence[str]) -> str:

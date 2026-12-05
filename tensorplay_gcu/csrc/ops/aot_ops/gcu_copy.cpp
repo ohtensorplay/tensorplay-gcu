@@ -47,12 +47,53 @@ Tensor copy_out_on(const Tensor& self, int index) {
 }
 
 Tensor& copy_kernel(Tensor& self, const Tensor& src, bool non_blocking) {
-    (void)non_blocking;
     if (self.numel() == 0) return self;
     const bool ours_dst = self.device().is_privateuse1();
     const bool ours_src = src.device().is_privateuse1();
     check(ours_dst || ours_src, "copy between two host tensors is not a device copy");
     check(self.sizes().vec() == src.sizes().vec(), "copy_ requires matching shapes");
+
+    const bool same_dtype = self.dtype() == src.dtype();
+    const bool both_contig = self.is_contiguous() && src.is_contiguous();
+    const size_t nbytes = static_cast<size_t>(self.numel()) * elementSize(self.dtype());
+
+    if (ours_dst && ours_src) {
+        const int dst_idx = index_of(self.device());
+        const int src_idx = index_of(src.device());
+        if (dst_idx == src_idx) {
+            if (same_dtype && both_contig) {
+                if (self.data_ptr() != src.data_ptr()) {
+                    gcu_sdk::copy_async(self.data_ptr(), src.data_ptr(), nbytes,
+                                        gcu_sdk::CopyKind::DeviceToDevice, nullptr);
+                }
+                note_device_launch();
+                return self;
+            }
+            if (same_dtype) {
+                launch_strided_copy(self, src);
+                return self;
+            }
+            if (both_contig) {
+                launch_cast(src, self);
+                return self;
+            }
+        } else if (same_dtype && both_contig) {
+            gcu_sdk::copy_peer(self.data_ptr(), src.data_ptr(), nbytes, dst_idx, src_idx);
+            note_device_launch();
+            return self;
+        }
+    } else if (same_dtype && both_contig) {
+        if (ours_dst) {
+            gcu_sdk::copy(self.data_ptr(), src.data_ptr(), nbytes,
+                          gcu_sdk::CopyKind::HostToDevice);
+        } else {
+            gcu_sdk::copy(self.data_ptr(), src.data_ptr(), nbytes,
+                          gcu_sdk::CopyKind::DeviceToHost);
+        }
+        (void)non_blocking;
+        note_device_launch();
+        return self;
+    }
 
     Tensor target_view = raw_host_view(self);
     Tensor source_view = raw_host_view(src);

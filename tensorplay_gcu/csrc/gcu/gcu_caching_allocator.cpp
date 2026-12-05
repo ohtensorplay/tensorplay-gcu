@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <tuple>
 #include <vector>
 
 #include "gcu/gcu_functions.h"
@@ -44,23 +45,26 @@ CachingAllocator& CachingAllocator::instance() {
     return allocator;
 }
 
-void* CachingAllocator::take(int index, size_t nbytes) const {
+std::pair<void*, size_t> CachingAllocator::take(int index, size_t nbytes) const {
     Pool& pool = pools_[index];
     const size_t wanted = round_up(nbytes);
-    auto best = pool.blocks.lower_bound(wanted);
-    if (best != pool.blocks.end() && best->first <= wanted + wanted / 4) {
+    auto& bucket = wanted <= small_pool_limit() ? pool.small_blocks : pool.large_blocks;
+    auto best = bucket.lower_bound(wanted);
+    if (best != bucket.end() && best->first <= wanted + wanted / 4) {
+        const size_t block_size = best->first;
         void* ptr = best->second;
-        pool.blocks.erase(best);
-        pool.allocated += static_cast<int64_t>(best->first);
-        return ptr;
+        bucket.erase(best);
+        pool.allocated += static_cast<int64_t>(block_size);
+        pool.peak_allocated = std::max(pool.peak_allocated, pool.allocated);
+        return {ptr, block_size};
     }
     void* ptr = gcu_sdk::alloc(wanted, index);
-    TP_CHECK(ptr != nullptr, "gcu: out of memory allocating ", nbytes, " bytes");
+    if (ptr == nullptr) return {nullptr, 0};
     pool.reserved += static_cast<int64_t>(wanted);
     pool.allocated += static_cast<int64_t>(wanted);
     pool.peak_allocated = std::max(pool.peak_allocated, pool.allocated);
     pool.peak_reserved = std::max(pool.peak_reserved, pool.reserved);
-    return ptr;
+    return {ptr, wanted};
 }
 
 DataPtr CachingAllocator::allocate(size_t nbytes) const {
@@ -74,18 +78,19 @@ DataPtr CachingAllocator::allocate(size_t nbytes, const Device& device) const {
     if (nbytes == 0) return DataPtr(nullptr, deleteNothing, placed);
 
     void* ptr = nullptr;
+    size_t block_size = 0;
     {
         std::lock_guard<std::mutex> guard(mutex_);
-        ptr = take(index, nbytes);
+        std::tie(ptr, block_size) = take(index, nbytes);
     }
     if (ptr == nullptr) {
         std::lock_guard<std::mutex> guard(mutex_);
         drain(index);
-        ptr = take(index, nbytes);
+        std::tie(ptr, block_size) = take(index, nbytes);
     }
     TP_CHECK(ptr != nullptr, "gcu: out of memory allocating ", nbytes, " bytes");
 
-    auto* allocation = new Allocation{ptr, index, round_up(nbytes)};
+    auto* allocation = new Allocation{ptr, index, block_size};
     return DataPtr(ptr, allocation, delete_allocation, placed);
 }
 
@@ -94,8 +99,10 @@ void CachingAllocator::release(void* ptr, int index, size_t bytes) {
     std::lock_guard<std::mutex> guard(mutex_);
     Pool& pool = pools_[index];
     pool.allocated -= static_cast<int64_t>(bytes);
-    if (bytes <= small_pool_limit() && pool.blocks.size() < 256) {
-        pool.blocks.emplace(bytes, ptr);
+    auto& bucket = bytes <= small_pool_limit() ? pool.small_blocks : pool.large_blocks;
+    constexpr size_t kMaxCachedBlocksPerPool = 512;
+    if (bucket.size() < kMaxCachedBlocksPerPool) {
+        bucket.emplace(bytes, ptr);
     } else {
         gcu_sdk::free(ptr, index);
         pool.reserved -= static_cast<int64_t>(bytes);
@@ -104,11 +111,16 @@ void CachingAllocator::release(void* ptr, int index, size_t bytes) {
 
 void CachingAllocator::drain(int index) const {
     Pool& pool = pools_[index];
-    for (auto& [size, ptr] : pool.blocks) {
+    for (auto& [size, ptr] : pool.small_blocks) {
         gcu_sdk::free(ptr, index);
         pool.reserved -= static_cast<int64_t>(size);
     }
-    pool.blocks.clear();
+    pool.small_blocks.clear();
+    for (auto& [size, ptr] : pool.large_blocks) {
+        gcu_sdk::free(ptr, index);
+        pool.reserved -= static_cast<int64_t>(size);
+    }
+    pool.large_blocks.clear();
 }
 
 void CachingAllocator::empty_cache() {

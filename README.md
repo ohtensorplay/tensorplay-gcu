@@ -129,7 +129,7 @@ The backend implements the hot paths natively on the device:
 
 Everything else runs on the host through
 `cpu_fallback::register_host_fallbacks`, so **every model runs**; data types
-the device does not take take the host path as well.
+the device does not support also take the host path.
 
 ## Distributed (ECCL)
 

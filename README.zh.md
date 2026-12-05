@@ -4,8 +4,8 @@
 
 <h1 align="center">tensorplay-gcu</h1>
 
-**[TensorPlay]** 的燧原 GCU 设备后端 —— 通过 TopsRider SDK、算子库与 ECCL，
-让 TensorPlay 以原生树外后端的方式运行在燧原 GCU 加速器上。
+**[TensorPlay]** 的燧原 GCU 设备后端 —— 一个原生、树外的设备后端，通过
+TopsRider SDK、算子库与 ECCL，让 TensorPlay 运行在燧原 GCU 加速器上。
 
 ```python
 import tensorplay as tp

@@ -39,51 +39,20 @@ std::tuple<Tensor, Tensor, Tensor> native_layer_norm_kernel(
     const Tensor& input, const std::vector<int64_t>& normalized_shape,
     const std::optional<Tensor>& weight, const std::optional<Tensor>& bias, double eps) {
     check(input.is_contiguous(), "layer normalization needs a contiguous input");
-    const int64_t last = normalized_shape.empty() ? input.sizes().back() : normalized_shape.back();
+    std::vector<int64_t> shape = normalized_shape;
+    if (shape.empty()) shape.push_back(input.sizes().back());
+    const int64_t last = shape.back();
     const int64_t rows = input.numel() / last;
-    auto values = values_of(input);
-    std::vector<double> means(static_cast<size_t>(rows));
-    std::vector<double> rstds(static_cast<size_t>(rows));
-    std::vector<double> scale(static_cast<size_t>(last), 1.0);
-    std::vector<double> shift(static_cast<size_t>(last), 0.0);
-    if (weight.has_value()) scale = values_of(weight.value());
-    if (bias.has_value()) shift = values_of(bias.value());
-
-    for (int64_t row = 0; row < rows; ++row) {
-        double mean = 0.0;
-        for (int64_t i = 0; i < last; ++i) mean += values[static_cast<size_t>(row * last + i)];
-        mean /= static_cast<double>(last);
-        double variance = 0.0;
-        for (int64_t i = 0; i < last; ++i) {
-            const double delta = values[static_cast<size_t>(row * last + i)] - mean;
-            variance += delta * delta;
-        }
-        variance /= static_cast<double>(last);
-        const double inv = 1.0 / std::sqrt(variance + eps);
-        means[static_cast<size_t>(row)] = mean;
-        rstds[static_cast<size_t>(row)] = inv;
-        for (int64_t i = 0; i < last; ++i) {
-            const size_t at = static_cast<size_t>(row * last + i);
-            values[at] = (values[at] - mean) * inv * scale[static_cast<size_t>(i)]
-                         + shift[static_cast<size_t>(i)];
-        }
-    }
+    Tensor gamma = weight.has_value()
+        ? weight.value() : constant_device_tensor(1.0, shape, input.dtype());
+    Tensor beta = bias.has_value()
+        ? bias.value() : constant_device_tensor(0.0, shape, input.dtype());
 
     Tensor output = allocated(input.sizes().vec(), input.dtype());
-    publish(output, host_result(output, input.sizes().vec(), values, input.dtype()));
-    Tensor mean_out = constant_device_tensor(0.0, {rows}, stat_dtype(input.dtype()));
-    Tensor rstd_out = constant_device_tensor(1.0, {rows}, stat_dtype(input.dtype()));
-    {
-        Tensor host = host_tensor({rows}, mean_out.dtype());
-        store_values(host, means);
-        publish(mean_out, host);
-    }
-    {
-        Tensor host = host_tensor({rows}, rstd_out.dtype());
-        store_values(host, rstds);
-        publish(rstd_out, host);
-    }
-    note_device_launch();
+    const DType stat = stat_dtype(input.dtype());
+    Tensor mean_out = allocated({rows}, stat);
+    Tensor rstd_out = allocated({rows}, stat);
+    launch_native_layer_norm(input, gamma, beta, output, mean_out, rstd_out, shape, eps);
     return std::make_tuple(output, mean_out, rstd_out);
 }
 

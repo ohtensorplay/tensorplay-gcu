@@ -505,15 +505,71 @@ void host_launch_layer_norm(const Tensor& input, const Tensor& weight,
     note_device_launch();
 }
 
+void host_launch_native_layer_norm(const Tensor& input, const Tensor& weight,
+                                   const Tensor& bias, Tensor& output, Tensor& mean,
+                                   Tensor& rstd,
+                                   const std::vector<int64_t>& normalized_shape,
+                                   double eps) {
+    auto values = values_of(input);
+    auto scale = values_of(weight);
+    auto shift = values_of(bias);
+    const int64_t last = normalized_shape.empty() ? 1 : normalized_shape.back();
+    const int64_t rows = input.numel() / last;
+    std::vector<double> means(static_cast<size_t>(rows));
+    std::vector<double> rstds(static_cast<size_t>(rows));
+    for (int64_t row = 0; row < rows; ++row) {
+        double average = 0.0;
+        for (int64_t i = 0; i < last; ++i)
+            average += values[static_cast<size_t>(row * last + i)];
+        average /= static_cast<double>(last);
+        double variance = 0.0;
+        for (int64_t i = 0; i < last; ++i) {
+            const double delta = values[static_cast<size_t>(row * last + i)] - average;
+            variance += delta * delta;
+        }
+        variance /= static_cast<double>(last);
+        const double inv = 1.0 / std::sqrt(variance + eps);
+        means[static_cast<size_t>(row)] = average;
+        rstds[static_cast<size_t>(row)] = inv;
+        for (int64_t i = 0; i < last; ++i) {
+            const size_t at = static_cast<size_t>(row * last + i);
+            values[at] = (values[at] - average) * inv * scale[static_cast<size_t>(i)]
+                         + shift[static_cast<size_t>(i)];
+        }
+    }
+    publish(output, host_result(output, output.sizes().vec(), values, output.dtype()));
+    Tensor mean_host = host_tensor({rows}, mean.dtype());
+    store_values(mean_host, means);
+    publish(mean, mean_host);
+    Tensor rstd_host = host_tensor({rows}, rstd.dtype());
+    store_values(rstd_host, rstds);
+    publish(rstd, rstd_host);
+    note_device_launch();
+}
+
 // Dispatch between the staged host kernels and direct operator-library calls.
 // The vendor implementations return false when they do not cover a shape or
-// an operator family, in which case the staged kernel handles it.
+// an operator family, in which case the staged kernel handles it. A vendor
+// call that rejects its operands may throw; that also falls back.
+
+namespace {
+
+template <typename Fn>
+bool direct(Fn&& fn) {
+    try {
+        return fn();
+    } catch (...) {
+        return false;
+    }
+}
+
+} // namespace
 
 void launch_unary(const Tensor& input, Tensor& output, UnaryOp op, double scalar) {
 #if defined(TP_GCU_SIMULATION)
     host_launch_unary(input, output, op, scalar);
 #else
-    if (!vendor_launch_unary(input, output, op, scalar))
+    if (!direct([&] { return vendor_launch_unary(input, output, op, scalar); }))
         host_launch_unary(input, output, op, scalar);
 #endif
 }
@@ -522,7 +578,7 @@ void launch_pow_scalar(const Tensor& input, Tensor& output, double exponent) {
 #if defined(TP_GCU_SIMULATION)
     host_launch_pow_scalar(input, output, exponent);
 #else
-    if (!vendor_launch_pow_scalar(input, output, exponent))
+    if (!direct([&] { return vendor_launch_pow_scalar(input, output, exponent); }))
         host_launch_pow_scalar(input, output, exponent);
 #endif
 }
@@ -532,7 +588,7 @@ void launch_binary(const Tensor& lhs, const Tensor& rhs, Tensor& output,
 #if defined(TP_GCU_SIMULATION)
     host_launch_binary(lhs, rhs, output, op, alpha);
 #else
-    if (!vendor_launch_binary(lhs, rhs, output, op, alpha))
+    if (!direct([&] { return vendor_launch_binary(lhs, rhs, output, op, alpha); }))
         host_launch_binary(lhs, rhs, output, op, alpha);
 #endif
 }
@@ -541,7 +597,7 @@ void launch_affine(const Tensor& input, Tensor& output, double scale, double bia
 #if defined(TP_GCU_SIMULATION)
     host_launch_affine(input, output, scale, bias);
 #else
-    if (!vendor_launch_affine(input, output, scale, bias))
+    if (!direct([&] { return vendor_launch_affine(input, output, scale, bias); }))
         host_launch_affine(input, output, scale, bias);
 #endif
 }
@@ -551,7 +607,7 @@ void launch_reduce(const Tensor& input, Tensor& output, int64_t dim,
 #if defined(TP_GCU_SIMULATION)
     host_launch_reduce(input, output, dim, op, keepdim);
 #else
-    if (!vendor_launch_reduce(input, output, dim, op, keepdim))
+    if (!direct([&] { return vendor_launch_reduce(input, output, dim, op, keepdim); }))
         host_launch_reduce(input, output, dim, op, keepdim);
 #endif
 }
@@ -560,7 +616,7 @@ void launch_reduce_all(const Tensor& input, Tensor& output, ReduceOp op) {
 #if defined(TP_GCU_SIMULATION)
     host_launch_reduce_all(input, output, op);
 #else
-    if (!vendor_launch_reduce_all(input, output, op))
+    if (!direct([&] { return vendor_launch_reduce_all(input, output, op); }))
         host_launch_reduce_all(input, output, op);
 #endif
 }
@@ -569,7 +625,7 @@ void launch_softmax(const Tensor& input, Tensor& output, int64_t dim, bool log) 
 #if defined(TP_GCU_SIMULATION)
     host_launch_softmax(input, output, dim, log);
 #else
-    if (!vendor_launch_softmax(input, output, dim, log))
+    if (!direct([&] { return vendor_launch_softmax(input, output, dim, log); }))
         host_launch_softmax(input, output, dim, log);
 #endif
 }
@@ -578,7 +634,8 @@ void launch_fill(Tensor& output, double value) {
 #if defined(TP_GCU_SIMULATION)
     host_launch_fill(output, value);
 #else
-    if (!vendor_launch_fill(output, value)) host_launch_fill(output, value);
+    if (!direct([&] { return vendor_launch_fill(output, value); }))
+        host_launch_fill(output, value);
 #endif
 }
 
@@ -586,7 +643,8 @@ void launch_strided_copy(Tensor& dst, const Tensor& src) {
 #if defined(TP_GCU_SIMULATION)
     host_launch_strided_copy(dst, src);
 #else
-    if (!vendor_launch_strided_copy(dst, src)) host_launch_strided_copy(dst, src);
+    if (!direct([&] { return vendor_launch_strided_copy(dst, src); }))
+        host_launch_strided_copy(dst, src);
 #endif
 }
 
@@ -594,7 +652,8 @@ void launch_cast(const Tensor& src, Tensor& dst) {
 #if defined(TP_GCU_SIMULATION)
     host_launch_cast(src, dst);
 #else
-    if (!vendor_launch_cast(src, dst)) host_launch_cast(src, dst);
+    if (!direct([&] { return vendor_launch_cast(src, dst); }))
+        host_launch_cast(src, dst);
 #endif
 }
 
@@ -603,7 +662,7 @@ void launch_matmul(const Tensor& a, const Tensor& b, Tensor& out,
 #if defined(TP_GCU_SIMULATION)
     host_launch_matmul(a, b, out, transpose_a, transpose_b);
 #else
-    if (!vendor_launch_matmul(a, b, out, transpose_a, transpose_b))
+    if (!direct([&] { return vendor_launch_matmul(a, b, out, transpose_a, transpose_b); }))
         host_launch_matmul(a, b, out, transpose_a, transpose_b);
 #endif
 }
@@ -612,7 +671,7 @@ void launch_batched_matmul(const Tensor& a, const Tensor& b, Tensor& out) {
 #if defined(TP_GCU_SIMULATION)
     host_launch_batched_matmul(a, b, out);
 #else
-    if (!vendor_launch_batched_matmul(a, b, out))
+    if (!direct([&] { return vendor_launch_batched_matmul(a, b, out); }))
         host_launch_batched_matmul(a, b, out);
 #endif
 }
@@ -623,8 +682,29 @@ void launch_layer_norm(const Tensor& input, const Tensor& weight,
 #if defined(TP_GCU_SIMULATION)
     host_launch_layer_norm(input, weight, bias, output, normalized_shape, eps);
 #else
-    if (!vendor_launch_layer_norm(input, weight, bias, output, normalized_shape, eps))
+    if (!direct([&] {
+            return vendor_launch_layer_norm(input, weight, bias, output,
+                                            normalized_shape, eps);
+        }))
         host_launch_layer_norm(input, weight, bias, output, normalized_shape, eps);
+#endif
+}
+
+void launch_native_layer_norm(const Tensor& input, const Tensor& weight,
+                              const Tensor& bias, Tensor& output, Tensor& mean,
+                              Tensor& rstd,
+                              const std::vector<int64_t>& normalized_shape,
+                              double eps) {
+#if defined(TP_GCU_SIMULATION)
+    host_launch_native_layer_norm(input, weight, bias, output, mean, rstd,
+                                  normalized_shape, eps);
+#else
+    if (!direct([&] {
+            return vendor_launch_native_layer_norm(input, weight, bias, output,
+                                                   mean, rstd, normalized_shape, eps);
+        }))
+        host_launch_native_layer_norm(input, weight, bias, output, mean, rstd,
+                                      normalized_shape, eps);
 #endif
 }
 

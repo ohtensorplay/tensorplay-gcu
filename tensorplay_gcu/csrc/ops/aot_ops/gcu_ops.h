@@ -77,6 +77,11 @@ void launch_batched_matmul(const Tensor& a, const Tensor& b, Tensor& out);
 void launch_layer_norm(const Tensor& input, const Tensor& weight,
                        const Tensor& bias, Tensor& output,
                        const std::vector<int64_t>& normalized_shape, double eps);
+void launch_native_layer_norm(const Tensor& input, const Tensor& weight,
+                              const Tensor& bias, Tensor& output, Tensor& mean,
+                              Tensor& rstd,
+                              const std::vector<int64_t>& normalized_shape,
+                              double eps);
 
 // Direct operator-library implementations. They report whether they handled
 // the call so the dispatcher can fall back to the staged kernels.
@@ -99,6 +104,11 @@ bool vendor_launch_batched_matmul(const Tensor& a, const Tensor& b, Tensor& out)
 bool vendor_launch_layer_norm(const Tensor& input, const Tensor& weight,
                               const Tensor& bias, Tensor& output,
                               const std::vector<int64_t>& normalized_shape, double eps);
+bool vendor_launch_native_layer_norm(const Tensor& input, const Tensor& weight,
+                                     const Tensor& bias, Tensor& output,
+                                     Tensor& mean, Tensor& rstd,
+                                     const std::vector<int64_t>& normalized_shape,
+                                     double eps);
 #endif
 
 } // namespace gcu

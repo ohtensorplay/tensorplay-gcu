@@ -22,6 +22,10 @@ real hardware or the vendor software stack.
 - Per-device stream tables with stream/event creation, recording, waiting,
   elapsed time and synchronization.
 - Graph capture, replay and a shared pool handle.
+- Operator families dispatch to the vendor operator library by default
+  (elementwise, reductions, softmax, layer normalization, matrix multiply,
+  batched matrix multiply, copy, cast, fill); the staged host kernels remain
+  the fallback for shapes the vendor call does not cover.
 - Device timer hooks and kernel activity hooks that feed
   `tensorplay.profiler` and chrome trace export.
 - The core profiling surface (`profile`, `schedule`, `supported_activities`,
@@ -84,10 +88,6 @@ single-device machine exercises the one-rank form of that path.
 The following paths are wired but need more than one device or further
 integration before they can be called complete:
 
-- Direct `topsaten` operator launches for the kernel families that currently
-  compute on staged host buffers. The calls exist behind
-  `TP_GCU_USE_TOPSATEN=1`; they need per-device stream setup before they can
-  become the default.
 - Multi-rank communication: the communicator bootstrap needs one process per
   device, so it can only be exercised end to end on a machine with several
   cards.

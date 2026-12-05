@@ -264,7 +264,7 @@ Geometry Geometry::of(const Tensor& tensor) {
     return geometry;
 }
 
-void launch_unary(const Tensor& input, Tensor& output, UnaryOp op, double scalar) {
+void host_launch_unary(const Tensor& input, Tensor& output, UnaryOp op, double scalar) {
     check(output.is_contiguous(), "unary kernel needs a contiguous output");
     auto values = values_of(input);
     for (double& value : values) value = apply_unary(op, value, scalar);
@@ -272,14 +272,14 @@ void launch_unary(const Tensor& input, Tensor& output, UnaryOp op, double scalar
     note_device_launch();
 }
 
-void launch_pow_scalar(const Tensor& input, Tensor& output, double exponent) {
+void host_launch_pow_scalar(const Tensor& input, Tensor& output, double exponent) {
     auto values = values_of(input);
     for (double& value : values) value = std::pow(value, exponent);
     publish(output, host_result(output, output.sizes().vec(), values, output.dtype()));
     note_device_launch();
 }
 
-void launch_binary(const Tensor& lhs, const Tensor& rhs, Tensor& output,
+void host_launch_binary(const Tensor& lhs, const Tensor& rhs, Tensor& output,
                    BinaryOp op, double alpha) {
     auto left = values_of(lhs);
     auto right = values_of(rhs);
@@ -295,14 +295,14 @@ void launch_binary(const Tensor& lhs, const Tensor& rhs, Tensor& output,
     note_device_launch();
 }
 
-void launch_affine(const Tensor& input, Tensor& output, double scale, double bias) {
+void host_launch_affine(const Tensor& input, Tensor& output, double scale, double bias) {
     auto values = values_of(input);
     for (double& value : values) value = value * scale + bias;
     publish(output, host_result(output, output.sizes().vec(), values, output.dtype()));
     note_device_launch();
 }
 
-void launch_reduce(const Tensor& input, Tensor& output, int64_t dim,
+void host_launch_reduce(const Tensor& input, Tensor& output, int64_t dim,
                    ReduceOp op, bool keepdim) {
     auto values = values_of(input);
     auto sizes = input.sizes().vec();
@@ -345,7 +345,7 @@ void launch_reduce(const Tensor& input, Tensor& output, int64_t dim,
     note_device_launch();
 }
 
-void launch_reduce_all(const Tensor& input, Tensor& output, ReduceOp op) {
+void host_launch_reduce_all(const Tensor& input, Tensor& output, ReduceOp op) {
     auto values = values_of(input);
     check(!values.empty(), "cannot reduce an empty tensor");
     double acc = op == ReduceOp::Max ? -INFINITY
@@ -363,7 +363,7 @@ void launch_reduce_all(const Tensor& input, Tensor& output, ReduceOp op) {
     note_device_launch();
 }
 
-void launch_softmax(const Tensor& input, Tensor& output, int64_t dim, bool log) {
+void host_launch_softmax(const Tensor& input, Tensor& output, int64_t dim, bool log) {
     auto values = values_of(input);
     auto sizes = input.sizes().vec();
     if (dim < 0) dim += static_cast<int64_t>(sizes.size());
@@ -394,7 +394,7 @@ void launch_softmax(const Tensor& input, Tensor& output, int64_t dim, bool log) 
     note_device_launch();
 }
 
-void launch_fill(Tensor& output, double value) {
+void host_launch_fill(Tensor& output, double value) {
     check(output.is_contiguous(), "fill kernel needs a contiguous output");
     Tensor host = host_tensor(output.sizes().vec(), output.dtype());
     store_values(host, std::vector<double>(static_cast<size_t>(output.numel()), value));
@@ -402,7 +402,7 @@ void launch_fill(Tensor& output, double value) {
     note_device_launch();
 }
 
-void launch_strided_copy(Tensor& dst, const Tensor& src) {
+void host_launch_strided_copy(Tensor& dst, const Tensor& src) {
     Tensor source_view = raw_host_view(src);
     Tensor target_view = raw_host_view(dst);
     auto source = source_view.data_ptr();
@@ -423,13 +423,13 @@ void launch_strided_copy(Tensor& dst, const Tensor& src) {
     note_device_launch();
 }
 
-void launch_cast(const Tensor& src, Tensor& dst) {
+void host_launch_cast(const Tensor& src, Tensor& dst) {
     auto values = values_of(src);
     publish(dst, host_result(dst, dst.sizes().vec(), values, dst.dtype()));
     note_device_launch();
 }
 
-void launch_matmul(const Tensor& a, const Tensor& b, Tensor& out,
+void host_launch_matmul(const Tensor& a, const Tensor& b, Tensor& out,
                    bool transpose_a, bool transpose_b) {
     auto left = values_of(a);
     auto right = values_of(b);
@@ -452,7 +452,7 @@ void launch_matmul(const Tensor& a, const Tensor& b, Tensor& out,
     note_device_launch();
 }
 
-void launch_batched_matmul(const Tensor& a, const Tensor& b, Tensor& out) {
+void host_launch_batched_matmul(const Tensor& a, const Tensor& b, Tensor& out) {
     auto left = values_of(a);
     auto right = values_of(b);
     const auto as = a.sizes().vec();
@@ -474,7 +474,7 @@ void launch_batched_matmul(const Tensor& a, const Tensor& b, Tensor& out) {
     note_device_launch();
 }
 
-void launch_layer_norm(const Tensor& input, const Tensor& weight,
+void host_launch_layer_norm(const Tensor& input, const Tensor& weight,
                        const Tensor& bias, Tensor& output,
                        const std::vector<int64_t>& normalized_shape, double eps) {
     auto values = values_of(input);
@@ -503,6 +503,129 @@ void launch_layer_norm(const Tensor& input, const Tensor& weight,
     (void)sizes;
     publish(output, host_result(output, output.sizes().vec(), values, output.dtype()));
     note_device_launch();
+}
+
+// Dispatch between the staged host kernels and direct operator-library calls.
+// The vendor implementations return false when they do not cover a shape or
+// an operator family, in which case the staged kernel handles it.
+
+void launch_unary(const Tensor& input, Tensor& output, UnaryOp op, double scalar) {
+#if defined(TP_GCU_SIMULATION)
+    host_launch_unary(input, output, op, scalar);
+#else
+    if (!vendor_launch_unary(input, output, op, scalar))
+        host_launch_unary(input, output, op, scalar);
+#endif
+}
+
+void launch_pow_scalar(const Tensor& input, Tensor& output, double exponent) {
+#if defined(TP_GCU_SIMULATION)
+    host_launch_pow_scalar(input, output, exponent);
+#else
+    if (!vendor_launch_pow_scalar(input, output, exponent))
+        host_launch_pow_scalar(input, output, exponent);
+#endif
+}
+
+void launch_binary(const Tensor& lhs, const Tensor& rhs, Tensor& output,
+                   BinaryOp op, double alpha) {
+#if defined(TP_GCU_SIMULATION)
+    host_launch_binary(lhs, rhs, output, op, alpha);
+#else
+    if (!vendor_launch_binary(lhs, rhs, output, op, alpha))
+        host_launch_binary(lhs, rhs, output, op, alpha);
+#endif
+}
+
+void launch_affine(const Tensor& input, Tensor& output, double scale, double bias) {
+#if defined(TP_GCU_SIMULATION)
+    host_launch_affine(input, output, scale, bias);
+#else
+    if (!vendor_launch_affine(input, output, scale, bias))
+        host_launch_affine(input, output, scale, bias);
+#endif
+}
+
+void launch_reduce(const Tensor& input, Tensor& output, int64_t dim,
+                   ReduceOp op, bool keepdim) {
+#if defined(TP_GCU_SIMULATION)
+    host_launch_reduce(input, output, dim, op, keepdim);
+#else
+    if (!vendor_launch_reduce(input, output, dim, op, keepdim))
+        host_launch_reduce(input, output, dim, op, keepdim);
+#endif
+}
+
+void launch_reduce_all(const Tensor& input, Tensor& output, ReduceOp op) {
+#if defined(TP_GCU_SIMULATION)
+    host_launch_reduce_all(input, output, op);
+#else
+    if (!vendor_launch_reduce_all(input, output, op))
+        host_launch_reduce_all(input, output, op);
+#endif
+}
+
+void launch_softmax(const Tensor& input, Tensor& output, int64_t dim, bool log) {
+#if defined(TP_GCU_SIMULATION)
+    host_launch_softmax(input, output, dim, log);
+#else
+    if (!vendor_launch_softmax(input, output, dim, log))
+        host_launch_softmax(input, output, dim, log);
+#endif
+}
+
+void launch_fill(Tensor& output, double value) {
+#if defined(TP_GCU_SIMULATION)
+    host_launch_fill(output, value);
+#else
+    if (!vendor_launch_fill(output, value)) host_launch_fill(output, value);
+#endif
+}
+
+void launch_strided_copy(Tensor& dst, const Tensor& src) {
+#if defined(TP_GCU_SIMULATION)
+    host_launch_strided_copy(dst, src);
+#else
+    if (!vendor_launch_strided_copy(dst, src)) host_launch_strided_copy(dst, src);
+#endif
+}
+
+void launch_cast(const Tensor& src, Tensor& dst) {
+#if defined(TP_GCU_SIMULATION)
+    host_launch_cast(src, dst);
+#else
+    if (!vendor_launch_cast(src, dst)) host_launch_cast(src, dst);
+#endif
+}
+
+void launch_matmul(const Tensor& a, const Tensor& b, Tensor& out,
+                   bool transpose_a, bool transpose_b) {
+#if defined(TP_GCU_SIMULATION)
+    host_launch_matmul(a, b, out, transpose_a, transpose_b);
+#else
+    if (!vendor_launch_matmul(a, b, out, transpose_a, transpose_b))
+        host_launch_matmul(a, b, out, transpose_a, transpose_b);
+#endif
+}
+
+void launch_batched_matmul(const Tensor& a, const Tensor& b, Tensor& out) {
+#if defined(TP_GCU_SIMULATION)
+    host_launch_batched_matmul(a, b, out);
+#else
+    if (!vendor_launch_batched_matmul(a, b, out))
+        host_launch_batched_matmul(a, b, out);
+#endif
+}
+
+void launch_layer_norm(const Tensor& input, const Tensor& weight,
+                       const Tensor& bias, Tensor& output,
+                       const std::vector<int64_t>& normalized_shape, double eps) {
+#if defined(TP_GCU_SIMULATION)
+    host_launch_layer_norm(input, weight, bias, output, normalized_shape, eps);
+#else
+    if (!vendor_launch_layer_norm(input, weight, bias, output, normalized_shape, eps))
+        host_launch_layer_norm(input, weight, bias, output, normalized_shape, eps);
+#endif
 }
 
 } // namespace gcu

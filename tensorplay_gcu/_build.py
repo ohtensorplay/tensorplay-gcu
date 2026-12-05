@@ -151,6 +151,7 @@ def build(name: str = "tensorplay_gcu", verbose: bool = False) -> ctypes.CDLL:
     libdirs = list(cpp_extension.library_paths())
     if sdk:
         includes.append(os.path.join(home, "include"))
+        includes.append(os.path.join(home, "include", "gcu"))
         libdirs.insert(0, os.path.join(home, "lib"))
     includes += cpp_extension.include_paths()
 

@@ -78,5 +78,28 @@ void launch_layer_norm(const Tensor& input, const Tensor& weight,
                        const Tensor& bias, Tensor& output,
                        const std::vector<int64_t>& normalized_shape, double eps);
 
+// Direct operator-library implementations. They report whether they handled
+// the call so the dispatcher can fall back to the staged kernels.
+#if !defined(TP_GCU_SIMULATION)
+bool vendor_launch_unary(const Tensor& input, Tensor& output, UnaryOp op, double scalar);
+bool vendor_launch_pow_scalar(const Tensor& input, Tensor& output, double exponent);
+bool vendor_launch_binary(const Tensor& lhs, const Tensor& rhs, Tensor& output,
+                          BinaryOp op, double alpha);
+bool vendor_launch_affine(const Tensor& input, Tensor& output, double scale, double bias);
+bool vendor_launch_reduce(const Tensor& input, Tensor& output, int64_t dim,
+                          ReduceOp op, bool keepdim);
+bool vendor_launch_reduce_all(const Tensor& input, Tensor& output, ReduceOp op);
+bool vendor_launch_softmax(const Tensor& input, Tensor& output, int64_t dim, bool log);
+bool vendor_launch_fill(Tensor& output, double value);
+bool vendor_launch_strided_copy(Tensor& dst, const Tensor& src);
+bool vendor_launch_cast(const Tensor& src, Tensor& dst);
+bool vendor_launch_matmul(const Tensor& a, const Tensor& b, Tensor& out,
+                          bool transpose_a, bool transpose_b);
+bool vendor_launch_batched_matmul(const Tensor& a, const Tensor& b, Tensor& out);
+bool vendor_launch_layer_norm(const Tensor& input, const Tensor& weight,
+                              const Tensor& bias, Tensor& output,
+                              const std::vector<int64_t>& normalized_shape, double eps);
+#endif
+
 } // namespace gcu
 } // namespace tensorplay

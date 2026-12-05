@@ -74,7 +74,9 @@ The following paths are wired but need more than one device or further
 integration before they can be called complete:
 
 - Direct `topsaten` operator launches for the kernel families that currently
-  compute on staged host buffers.
+  compute on staged host buffers. The calls exist behind
+  `TP_GCU_USE_TOPSATEN=1`; they need per-device stream setup before they can
+  become the default.
 - ECCL transport; the local fallback reduces registered device buffers.
 - Actual peer-access capability and device-to-device bandwidth.
 - Profiler timestamps from hardware events rather than the host clock.

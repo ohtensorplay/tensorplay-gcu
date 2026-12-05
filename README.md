@@ -2,155 +2,215 @@
   <img src="docs/enflame.png" alt="Enflame" width="300">
 </p>
 
-# TensorPlay GCU backend
+<h1 align="center">tensorplay-gcu</h1>
 
-`tensorplay-gcu` is a complete device backend for the Enflame GCU accelerator.
-It occupies the out-of-tree device slot of TensorPlay and names that device
-`gcu`, so the same model code runs on the host and on GCU hardware:
+**Enflame GCU backend for [TensorPlay]** — a native, out-of-tree device
+backend that makes TensorPlay run on Enflame GCU accelerators through the
+TopsRider SDK, the operator library and ECCL.
+
+```python
+import tensorplay as tp
+import tensorplay_gcu            # compiles the native part on first load
+
+x = tp.randn(64, 64, device="gcu")
+y = (x @ x).relu().sum()
+print(y.item())
+```
+
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+[![Python](https://img.shields.io/badge/python-3.11%2B-blue)](https://www.python.org/)
+[![TensorPlay](https://img.shields.io/badge/powered%20by-TensorPlay-orange)](https://github.com/lexing-2026/TensorPlay)
+
+<p align="center"><a href="./README.md"><strong>English</strong></a> · <a href="./README.zh.md">中文</a></p>
+
+---
+
+## What this is
+
+TensorPlay reserves one out-of-tree device slot (`PrivateUse1`) for
+accelerators that live outside the framework. This package fills that slot
+for Enflame GCU:
+
+- memory comes from the TopsRider runtime through a **caching allocator**;
+- the hot operator families run on **vendor library kernels**;
+- every operator without a GCU kernel yet runs on the **host** through the
+  generic fallback, so models work end to end from day one;
+- the device is spelled `"gcu"` in TensorPlay (`tp.ones(3, device="gcu")`).
+
+Around the kernels, the backend registers the device runtime, streams and
+events, graph capture, per-device random generators, autocast and loss
+scaling, profiler hooks, the `eccl` distributed backend and the
+`transfer_to_gcu` migration helper.
+
+The native sources ship inside the wheel and are compiled against the
+installed TopsRider SDK the first time the backend is loaded, then cached
+under `~/.cache/tensorplay_extensions`.
+
+## Installation
+
+### Requirements
+
+- an Enflame GCU card with the **TopsRider SDK** installed (runtime, operator
+  library and ECCL)
+- TensorPlay installed in the same environment (`pip install tensorplay`)
+
+### Environment variables
+
+```bash
+export TOPSRIDER_HOME=/usr/local/tops   # TopsRider install path
+export LD_LIBRARY_PATH=$TOPSRIDER_HOME/lib:$LD_LIBRARY_PATH
+```
+
+`TP_GCU_HOME` overrides `TOPSRIDER_HOME`.
+
+### Install the package
+
+```bash
+git clone https://github.com/ohtensorplay/tensorplay-gcu.git
+cd tensorplay-gcu
+pip install .            # or: pip install -e .
+```
+
+`import tensorplay` auto-loads the backend through the `tensorplay.backends`
+entry point when the SDK is present. You can also load it explicitly:
+
+```python
+import tensorplay_gcu
+tensorplay_gcu.load()
+```
+
+### Verify
 
 ```python
 import tensorplay as tp
 import tensorplay_gcu
 
-x = tp.randn(64, 64, device="gcu")
-y = (x @ x).relu().sum()
-y.backward()
+tensorplay_gcu.load()
+a = tp.randn(2, 3, device="gcu")
+print(a.abs().sum().cpu().item())   # needs a GCU
 ```
 
-The native half is compiled the first time the package is imported. It is
-built against the installed GCU software stack (runtime, operator library and
-collective library) and cached under `~/.cache/tensorplay_extensions`.
+## Quick start
 
-## What the backend provides
+```python
+import tensorplay as tp
+import tensorplay_gcu
 
-| Layer | Implementation |
-| --- | --- |
-| Device | `gcu` device name, device count, current device, device guard, synchronization, peer access |
-| Memory | Caching allocator with per-device pools, large-allocation bypass, pinned host memory, memory statistics and snapshot |
-| Execution | Streams, events, cross-stream dependencies, graph capture and replay, wrap-on-host-function |
-| Operators | Native kernels for factories, copies/casts/fills, elementwise, reductions, normalization, attention, random and matrix products; generic host fallback for everything else |
-| Random | Per-device generators with seeding, state snapshots and uniform/normal/bernoulli/randperm kernels |
-| Autograd | Derivatives are registered for the device slot, so `backward()` flows through the backend kernels |
-| AMP | Autocast policy and loss scaling under `tp.autocast("gcu")` |
-| Profiling | Device timer hooks and kernel-level activity hooks feeding `tensorplay.profiler`, exported in chrome traces and kernel tables |
-| Distributed | ECCL process group with collectives and point-to-point operations, registered under the `eccl` backend name |
-| Compiler | Graph-capture helpers and an inductor-style backend hook for captured regions |
-| Migration | `transfer_to_gcu` rewrites accelerator-placement calls in existing programs to the `gcu` device |
+tensorplay_gcu.load()
+tp.manual_seed(0)
 
-## Install
+x = tp.randn(256, 256, device="gcu")
+w = tp.randn(256, 256, device="gcu")
 
-```bash
-pip install -e .
+y = x @ w                # native matrix product
+z = y.relu().softmax(-1) # activations and reductions
+loss = z.sum()
+loss.backward()          # autograd works through the backend
+
+print(z.cpu().shape, float(loss.cpu()))
 ```
 
-`tensorplay` is the only required dependency. Building the native part needs
-the GCU Software Development Kit: set `TOPSRIDER_HOME` (default
-`/usr/local/tops`) so that `include/`, `lib/` and the runtime are discoverable.
-With no SDK present the package builds a host-side implementation of the same
-interfaces; device detection then reports no hardware unless
-`TP_GCU_FORCE_AVAILABLE=1` is set. This makes the full Python and dispatcher
-path testable on a machine without an accelerator.
+## Supported operations
 
-## Configuration
+The backend implements the hot paths natively on the device:
 
-| Variable | Meaning |
+| Area | Operators |
 | --- | --- |
-| `TOPSRIDER_HOME` | Root of the vendor SDK |
-| `TP_GCU_HOME` | Override for the SDK root |
-| `TP_GCU_ARCH` | Target architecture of the operator library |
-| `TP_GCU_FORCE_AVAILABLE` | Treat the device as present (for tests without hardware) |
-| `TP_GCU_MAX_JOBS` | Parallel native build jobs |
-| `TP_GCU_OP_DEBUG` | Dump dispatched operator names and statistics |
-| `TENSORPLAY_EXTENSIONS_DIR` | Cache directory for compiled libraries |
-| `TENSORPLAY_DEVICE_BACKEND_AUTOLOAD` | Set to `0` to skip loading on `import tensorplay` |
+| Memory | `empty`, `*_like`, `copy_` (host/device, casts, broadcasting), `fill_`, `zero_`, `clone`, `contiguous`, `item` |
+| Binary | `add`/`sub`/`mul`/`div` and `addcmul` with broadcasting, in-place and scalar forms |
+| Unary | `exp`, `log`, `sqrt`, `rsqrt`, `neg`, `abs`, `relu`, `sigmoid`, `tanh`, `silu`, `gelu`, trigonometric and error functions, and their backward kernels |
+| Blas | `mm`, `addmm`, `bmm`, `matmul`, `linear` |
+| Reduce | `sum`, `mean`, `max`, `min`, `prod`, `var`/`std`, `softmax`/`log_softmax` with backward |
+| Neural network | convolutions (1D/2D/3D, transposed, dilated, grouped), pooling, normalization (`layer_norm`, `group_norm`), embedding, dropout, losses, scaled dot-product attention and fused AdamW |
+| Indexing and shape | indexing, `scatter`/`gather`, `where`, triangular helpers, `eye`/`linspace` and broadcast shape operators |
+| Random | `rand`, `randn`, `randint`, `randperm`, `bernoulli`, `uniform_`, `normal_`, `random_` and generator variants |
+| Distributed | `all_reduce`, `broadcast`, `all_gather`, `barrier` on the `eccl` backend |
+| Profiling | per-operation device time and kernel-level records through the profiler hooks |
+
+Everything else runs on the host through
+`cpu_fallback::register_host_fallbacks`, so **every model runs**; data types
+the device does not take take the host path as well.
+
+## Distributed (ECCL)
+
+`dist.init_process_group("eccl")` selects a process group that runs the
+collectives over Enflame **ECCL** on GCU tensors. The backend registers itself
+when the extension loads, so no extra import or environment variable is
+needed:
+
+```python
+import tensorplay as tp
+import tensorplay_gcu
+
+tensorplay_gcu.load()
+import tensorplay.distributed as dist
+
+dist.init_process_group("eccl", init_method="env://")
+x = tp.ones(4, device="gcu") * dist.get_rank()
+dist.all_reduce(x, op=dist.ReduceOp.SUM)
+dist.destroy_process_group()
+```
+
+Launch one process per card with the usual `RANK` / `WORLD_SIZE` /
+`MASTER_ADDR` / `MASTER_PORT` variables. A store-backed group bootstraps a
+real communicator: rank 0 publishes the unique id and every rank joins with
+its own device index. The collective library is loaded at run time from
+`libeccl.so` (override the name with `TP_GCU_ECCL_LIB`).
 
 ## Profiling
 
 ```python
 from tensorplay.profiler import profile, ProfilerActivity
 
-with profile(activities=[ProfilerActivity.CPU, ProfilerActivity.PrivateUse1]) as p:
+with profile(activities=[ProfilerActivity.CPU, ProfilerActivity.PrivateUse1]) as prof:
     train_step()
-print(p.key_averages().table(sort_by="device_time_total"))
-p.export_chrome_trace("gcu-step.json")
+print(prof.key_averages().table(sort_by="device_time_total", row_limit=10))
+prof.export_chrome_trace("gcu-step.json")
 ```
 
-The backend registers both a timer (an event pair around each dispatched
-operation) and an activity collector (kernels, copies and fills with a
-correlation id that joins each record to the operation that launched it).
-`tensorplay_gcu.profiler` re-exports the core profiling surface (`profile`,
-`schedule`, `supported_activities`, `tensorboard_trace_handler`,
-`record_function`, `ProfilerActivity`, `DeviceType`) and adds a device-aware
-session helper plus a streaming observer:
+Each operation gets its GCU time from an event pair recorded around it on the
+device's stream. `tensorplay_gcu.gcu.profiler` re-exports the core profiling
+surface (`profile`, `schedule`, `supported_activities`,
+`tensorboard_trace_handler`, `record_function`, `ProfilerActivity`,
+`DeviceType`) and adds a device-aware session helper plus a streaming
+observer that finalizes a chrome trace on stop.
 
-```python
-from tensorplay_gcu.gcu.profiler import ExecutionTraceObserver
+## Versioning and compatibility
 
-observer = ExecutionTraceObserver().register_callback("step.json")
-observer.start()
-train_step()
-observer.stop()          # writes step.json
-```
+`tensorplay-gcu` is versioned independently of TensorPlay (semver, see
+`pyproject.toml`). It targets the out-of-tree device slot TensorPlay
+reserves for accelerators, so the two projects move at their own pace:
 
-## Distributed
+| Component | Version / branch |
+| --- | --- |
+| `tensorplay-gcu` | `0.1.0` (this repository, `main`) |
+| TensorPlay | any release that ships the `PrivateUse1` slot (`pip install tensorplay`) |
+| TopsRider SDK | the stack installed on the target machine (runtime, operator library, ECCL) |
+| Tested hardware | Enflame GCU |
 
-```python
-import tensorplay.distributed as dist
-import tensorplay_gcu          # registers the "eccl" backend on import
-dist.init_process_group("eccl", rank=rank, world_size=world_size)
-```
+The native sources are compiled against the installed SDK on first load and
+cached under `~/.cache/tensorplay_extensions`, so a `pip install -U
+tensorplay-gcu` picks up new kernels without rebuilding TensorPlay.
 
-A store-backed group bootstraps a communicator: rank 0 publishes the unique id
-and every rank joins with its own device index. The collective library is
-loaded at run time from `libeccl.so` (override the name with
-`TP_GCU_ECCL_LIB`); when it is absent, groups keep the local transport that
-reduces registered device buffers.
+## Development
 
-## Testing
-
-The suite runs against the host adapters, so it needs no accelerator:
+The test suite compares the backend against the host and runs without an
+accelerator:
 
 ```bash
-TP_GCU_FORCE_AVAILABLE=1 TP_GCU_DEVICE_COUNT=4 PYTHONPATH=. pytest -q
+pip install pytest
+pytest tests
 ```
 
-`TP_GCU_DEVICE_COUNT` (or `TP_GCU_VISIBLE_DEVICES`) decides how many devices
-the host adapter exposes; the multi-card tests use four.
+How the out-of-tree slot works is documented in [Adding a device backend] in
+the TensorPlay repository.
 
-With a TopsRider stack present, `TP_GCU_HOME` selects the SDK and the same
-suite runs on the device without the host adapters. On a single-device machine
-the multi-card cases are skipped; the remaining 50 tests pass.
+## License
 
-## Repository layout
+[Apache License 2.0](LICENSE).
 
-```
-tensorplay_gcu/
-  __init__.py        package entry point, autoload, device naming
-  _build.py          cached native build
-  runtime.py         device management backing tp.gcu
-  transfer_to_gcu.py source rewriting for accelerator placement
-  distributed/       ECCL process-group registration and collectives
-  gcu/               the tp.gcu namespace
-    __init__.py      re-exports runtime, streams, graphs and generators
-    streams.py       Stream / Event API
-    memory.py        memory statistics, snapshot and cache control
-    random.py        per-device generators and seeding
-    graphs.py        graph capture and replay
-    profiler/        profiling helpers
-    amp/             autocast and grad scaler
-    inductor/        captured-region backend hook
-    efficient/       fused operator helpers
-    autograd/        autograd profiling helpers
-  csrc/
-    gcu/             device runtime, caching allocators, streams, events,
-                     graphs, hooks, generators
-    ops/aot_ops/    native kernels (factories, elementwise, reductions,
-                     BLAS, normalization, attention, random, fused AdamW)
-    distributed/     ECCL process group
-    profiler/        timer and activity hooks
-    python/          C entry points used through ctypes
-tests/               device, operator, multi-card, random, profiler,
-                     graph/stream and ecosystem tests
-third_party/         vendored GCU backend reference tree
-```
+*Enflame and the Enflame logo are trademarks of Enflame Technology Co., Ltd.
+This project is not affiliated with or endorsed by Enflame.*
 
+[TensorPlay]: https://github.com/lexing-2026/TensorPlay
+[Adding a device backend]: https://github.com/lexing-2026/TensorPlay/blob/main/docs/source/notes/backends.md

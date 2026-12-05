@@ -2,81 +2,202 @@
   <img src="docs/enflame.png" alt="燧原科技" width="300">
 </p>
 
-# TensorPlay 燧原 GCU 后端
+<h1 align="center">tensorplay-gcu</h1>
 
-`tensorplay-gcu` 是面向燧原 GCU 加速器的完整设备后端。它占用 TensorPlay 的树外设备槽，
-把该设备命名为 `gcu`，因此同一份模型代码可以直接在主机与 GCU 硬件上运行：
+**[TensorPlay]** 的燧原 GCU 设备后端 —— 通过 TopsRider SDK、算子库与 ECCL，
+让 TensorPlay 以原生树外后端的方式运行在燧原 GCU 加速器上。
+
+```python
+import tensorplay as tp
+import tensorplay_gcu            # 首次加载时编译原生部分
+
+x = tp.randn(64, 64, device="gcu")
+y = (x @ x).relu().sum()
+print(y.item())
+```
+
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+[![Python](https://img.shields.io/badge/python-3.11%2B-blue)](https://www.python.org/)
+[![TensorPlay](https://img.shields.io/badge/powered%20by-TensorPlay-orange)](https://github.com/lexing-2026/TensorPlay)
+
+<p align="center"><a href="./README.md">English</a> · <a href="./README.zh.md"><strong>中文</strong></a></p>
+
+---
+
+## 这是什么
+
+TensorPlay 为框架之外的加速器保留了一个树外设备槽（`PrivateUse1`）。本包为燧原 GCU
+填充该槽：
+
+- 显存由 TopsRider 运行时提供，经**缓存分配器**分配；
+- 热点算子家族运行在**厂商算子库内核**上；
+- 尚无 GCU 内核的算子通过通用回退在**主机**上执行，因此模型从第一天起就能端到端运行；
+- 设备在 TensorPlay 中写作 `"gcu"`（`tp.ones(3, device="gcu")`）。
+
+围绕内核，后端还注册了设备运行时、Stream 与 Event、图捕获、每设备随机数生成器、
+自动混合精度与损失缩放、性能分析钩子、`eccl` 分布式后端，以及 `transfer_to_gcu`
+迁移辅助。
+
+原生源码随 wheel 一起分发，首次加载后端时针对已安装的 TopsRider SDK 编译，并缓存到
+`~/.cache/tensorplay_extensions`。
+
+## 安装
+
+### 依赖
+
+- 已安装 **TopsRider SDK**（运行时、算子库与 ECCL）的燧原 GCU 加速卡
+- 同一环境中已安装 TensorPlay（`pip install tensorplay`）
+
+### 环境变量
+
+```bash
+export TOPSRIDER_HOME=/usr/local/tops   # TopsRider 安装路径
+export LD_LIBRARY_PATH=$TOPSRIDER_HOME/lib:$LD_LIBRARY_PATH
+```
+
+`TP_GCU_HOME` 可覆盖 `TOPSRIDER_HOME`。
+
+### 安装软件包
+
+```bash
+git clone https://github.com/ohtensorplay/tensorplay-gcu.git
+cd tensorplay-gcu
+pip install .            # 或：pip install -e .
+```
+
+当 SDK 存在时，`import tensorplay` 会通过 `tensorplay.backends` 入口自动加载后端。
+也可以显式加载：
+
+```python
+import tensorplay_gcu
+tensorplay_gcu.load()
+```
+
+### 验证
 
 ```python
 import tensorplay as tp
 import tensorplay_gcu
 
-x = tp.randn(64, 64, device="gcu")
-y = (x @ x).relu().sum()
-y.backward()
+tensorplay_gcu.load()
+a = tp.randn(2, 3, device="gcu")
+print(a.abs().sum().cpu().item())   # 需要 GCU 加速卡
 ```
 
-原生部分在首次导入时编译，链接到已安装的 GCU 软件栈（运行时、算子库与集合通信库），
-并缓存到 `~/.cache/tensorplay_extensions`。
+## 快速开始
 
-## 后端能力
+```python
+import tensorplay as tp
+import tensorplay_gcu
 
-| 层 | 实现 |
-| --- | --- |
-| 设备 | `gcu` 设备名、设备数量、当前设备、设备 guard、同步、设备间访问 |
-| 内存 | 每设备分池的缓存分配器、大块直通、锁页主机内存、显存统计与快照 |
-| 执行 | Stream、Event、跨流依赖、图捕获与重放、主机函数启动 |
-| 算子 | 工厂、拷贝/转换/填充、逐元素、归约、归一化、注意力、随机数与矩阵乘的原生内核；其余算子走通用主机回退 |
-| 随机数 | 每设备独立生成器，支持播种、状态快照，以及均匀/正态/伯努利/排列内核 |
-| 自动微分 | 导数注册在设备槽上，`backward()` 直接经过后端内核 |
-| AMP | `tp.autocast("gcu")` 下的自动混合精度与损失缩放 |
-| 性能分析 | 设备计时钩子与算子级活动钩子，接入 `tensorplay.profiler`，可导出 chrome trace |
-| 分布式 | ECCL 进程组，支持集合通信与点到点通信，注册名为 `eccl` |
-| 编译器 | 图捕获辅助与捕获区域的 inductor 风格后端钩子 |
-| 迁移 | `transfer_to_gcu` 将已有程序中的加速器放置调用改写为 `gcu` |
+tensorplay_gcu.load()
+tp.manual_seed(0)
 
-## 安装
+x = tp.randn(256, 256, device="gcu")
+w = tp.randn(256, 256, device="gcu")
 
-```bash
-pip install -e .
+y = x @ w                # 原生矩阵乘
+z = y.relu().softmax(-1) # 激活与归约
+loss = z.sum()
+loss.backward()          # 自动微分经由后端工作
+
+print(z.cpu().shape, float(loss.cpu()))
 ```
 
-唯一必需依赖是 `tensorplay`。编译原生部分需要燧原软件开发包：设置
-`TOPSRIDER_HOME`（默认 `/usr/local/tops`）。没有 SDK 时，包会编译同一套接口的
-主机实现，此时设备检测报告无硬件，除非设置 `TP_GCU_FORCE_AVAILABLE=1`；
-这样在没有加速卡的机器上也能完整测试 Python 与分发路径。
+## 支持的算子
 
-## 配置
+后端在设备上原生实现热点路径：
 
-| 变量 | 含义 |
+| 类别 | 算子 |
 | --- | --- |
-| `TOPSRIDER_HOME` | SDK 根目录 |
-| `TP_GCU_HOME` | SDK 根目录的覆盖项 |
-| `TP_GCU_ARCH` | 算子库目标架构 |
-| `TP_GCU_FORCE_AVAILABLE` | 测试时强制认为设备可用 |
-| `TP_GCU_MAX_JOBS` | 原生构建并行数 |
-| `TP_GCU_OP_DEBUG` | 输出算子上报与统计 |
-| `TENSORPLAY_EXTENSIONS_DIR` | 编译库缓存目录 |
-| `TENSORPLAY_DEVICE_BACKEND_AUTOLOAD` | 设为 `0` 可在 `import tensorplay` 时跳过加载 |
+| 内存 | `empty`、`*_like`、`copy_`（主机/设备、类型转换、广播）、`fill_`、`zero_`、`clone`、`contiguous`、`item` |
+| 二元 | 支持广播、原地与标量形式的 `add`/`sub`/`mul`/`div` 及 `addcmul` |
+| 一元 | `exp`、`log`、`sqrt`、`rsqrt`、`neg`、`abs`、`relu`、`sigmoid`、`tanh`、`silu`、`gelu`、三角函数与误差函数及其反向内核 |
+| Blas | `mm`、`addmm`、`bmm`、`matmul`、`linear` |
+| 归约 | `sum`、`mean`、`max`、`min`、`prod`、`var`/`std`，以及带反向的 `softmax`/`log_softmax` |
+| 神经网络 | 卷积（1D/2D/3D、转置、空洞、分组）、池化、归一化（`layer_norm`、`group_norm`）、Embedding、Dropout、损失函数、缩放点积注意力与融合 AdamW |
+| 索引与形状 | 索引、`scatter`/`gather`、`where`、三角辅助函数、`eye`/`linspace` 与广播形状算子 |
+| 随机数 | `rand`、`randn`、`randint`、`randperm`、`bernoulli`、`uniform_`、`normal_`、`random_` 及生成器变体 |
+| 分布式 | `eccl` 后端上的 `all_reduce`、`broadcast`、`all_gather`、`barrier` |
+| 性能分析 | 通过性能分析钩子采集每算子设备时间与内核级记录 |
+
+其余算子通过 `cpu_fallback::register_host_fallbacks` 在主机的通用回退中执行，
+因此**任何模型都能运行**；设备不支持的数据类型同样走主机路径。
+
+## 分布式（ECCL）
+
+`dist.init_process_group("eccl")` 选择一个在 GCU 张量上通过燧原 **ECCL** 运行集合
+通信的进程组。后端在扩展加载时自行注册，无需额外 import 或环境变量：
+
+```python
+import tensorplay as tp
+import tensorplay_gcu
+
+tensorplay_gcu.load()
+import tensorplay.distributed as dist
+
+dist.init_process_group("eccl", init_method="env://")
+x = tp.ones(4, device="gcu") * dist.get_rank()
+dist.all_reduce(x, op=dist.ReduceOp.SUM)
+dist.destroy_process_group()
+```
+
+每张卡启动一个进程，使用常见的 `RANK` / `WORLD_SIZE` / `MASTER_ADDR` /
+`MASTER_PORT` 环境变量。带 store 的进程组会引导建立真实通信器：rank 0 发布
+unique id，各 rank 用各自的设备索引加入。集合通信库在运行时从 `libeccl.so` 加载
+（可用 `TP_GCU_ECCL_LIB` 覆盖库名）。
 
 ## 性能分析
 
 ```python
 from tensorplay.profiler import profile, ProfilerActivity
 
-with profile(activities=[ProfilerActivity.CPU, ProfilerActivity.PrivateUse1]) as p:
+with profile(activities=[ProfilerActivity.CPU, ProfilerActivity.PrivateUse1]) as prof:
     train_step()
-print(p.key_averages().table(sort_by="device_time_total"))
-p.export_chrome_trace("gcu-step.json")
+print(prof.key_averages().table(sort_by="device_time_total", row_limit=10))
+prof.export_chrome_trace("gcu-step.json")
 ```
 
-后端同时注册计时钩子（每个算子前后的事件对）与活动收集钩子（算子、拷贝及填充记录，
-并通过关联 id 回连到发起它的算子）。`tensorplay_gcu.profiler` 在核心会话之上提供便捷接口。
+每个算子通过设备流上围绕它记录的一对事件得到 GCU 时间。
+`tensorplay_gcu.gcu.profiler` 重新导出核心性能分析接口（`profile`、`schedule`、
+`supported_activities`、`tensorboard_trace_handler`、`record_function`、
+`ProfilerActivity`、`DeviceType`），并额外提供设备感知的会话辅助函数与一个在
+停止时写出 chrome trace 的流式观察器。
 
-## 分布式
+## 版本与兼容性
 
-```python
-import tensorplay.distributed as dist
-import tensorplay_gcu          # 导入时注册 "eccl" 后端
-dist.init_process_group("eccl", rank=rank, world_size=world_size)
+`tensorplay-gcu` 独立于 TensorPlay 进行版本管理（语义化版本，见
+`pyproject.toml`）。它面向 TensorPlay 为加速器保留的树外设备槽，因此两个项目可以
+按各自的节奏演进：
+
+| 组件 | 版本 / 分支 |
+| --- | --- |
+| `tensorplay-gcu` | `0.1.0`（本仓库，`main`） |
+| TensorPlay | 任何提供 `PrivateUse1` 设备槽的版本（`pip install tensorplay`） |
+| TopsRider SDK | 目标机器上安装的软件栈（运行时、算子库、ECCL） |
+| 测试硬件 | 燧原 GCU |
+
+原生源码在首次加载时针对已安装的 SDK 编译，并缓存到
+`~/.cache/tensorplay_extensions`，因此 `pip install -U tensorplay-gcu` 即可获得新
+内核，无需重新构建 TensorPlay。
+
+## 开发
+
+测试套件以主机实现为基准对后端进行比对，无需加速卡即可运行：
+
+```bash
+pip install pytest
+pytest tests
 ```
+
+树外设备槽的工作方式见 TensorPlay 仓库中的 [Adding a device backend]。
+
+## 许可证
+
+[Apache License 2.0](LICENSE)。
+
+*燧原科技与燧原 Logo 是燧原科技（Enflame Technology Co., Ltd.）的商标；本项目与
+燧原科技无从属关系，亦未获其背书。*
+
+[TensorPlay]: https://github.com/lexing-2026/TensorPlay
+[Adding a device backend]: https://github.com/lexing-2026/TensorPlay/blob/main/docs/source/notes/backends.md

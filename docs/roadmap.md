@@ -59,22 +59,30 @@ real hardware or the vendor software stack.
 - All suites run on the host adapters with `TP_GCU_FORCE_AVAILABLE=1` and a
   configurable device count.
 
+## Validated on hardware
+
+The backend was built from source against a TopsRider stack with one GCU
+device and the full suite was run on the vendor path (no host adapters):
+50 passed and 10 skipped, the skipped cases being the multi-card ones. The
+vendor build links the runtime, operator and collective libraries, uses the
+runtime allocator, streams and events, and stages operands between device
+memory and the compute kernels.
+
 ## Hardware-dependent work
 
-The following paths are wired but can only be validated with a GCU device and
-the vendor SDK present:
+The following paths are wired but need more than one device or further
+integration before they can be called complete:
 
-- Real `tops*` runtime calls and the `topsaten*` operator library.
+- Direct `topsaten` operator launches for the kernel families that currently
+  compute on staged host buffers.
 - ECCL transport; the local fallback reduces registered device buffers.
 - Actual peer-access capability and device-to-device bandwidth.
 - Profiler timestamps from hardware events rather than the host clock.
 
 ## Next steps
 
-1. Run the full suite on a GCU machine and compare kernel results with the
-   host reference.
-2. Replace the local collective fallback with the ECCL entry points once the
-   library is present.
+1. Run the multi-card cases on a machine with at least two GCU devices.
+2. Replace the local collective fallback with the ECCL entry points.
 3. Add more fused kernels for the operator families that currently use the
    host fallback.
 4. Expand the compiler hook to cover dynamic shapes and buffer reuse.

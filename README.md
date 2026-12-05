@@ -99,6 +99,10 @@ TP_GCU_FORCE_AVAILABLE=1 TP_GCU_DEVICE_COUNT=4 PYTHONPATH=. pytest -q
 `TP_GCU_DEVICE_COUNT` (or `TP_GCU_VISIBLE_DEVICES`) decides how many devices
 the host adapter exposes; the multi-card tests use four.
 
+With a TopsRider stack present, `TP_GCU_HOME` selects the SDK and the same
+suite runs on the device without the host adapters. On a single-device machine
+the multi-card cases are skipped; the remaining 50 tests pass.
+
 ## Repository layout
 
 ```

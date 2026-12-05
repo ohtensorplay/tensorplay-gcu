@@ -11,102 +11,60 @@
 #include <topsaten/topsaten_define.h>
 #include <topsaten/topsaten_ops.h>
 
+#include "gcu/gcu_caching_allocator.h"
 #include "gcu/gcu_context.h"
+#include "gcu/gcu_functions.h"
 #include "ops/aot_ops/gcu_ops.h"
+#include "ops/aot_ops/gcu_vendor_common.h"
 
 namespace tensorplay {
 namespace gcu {
 namespace {
 
 using namespace topsaten;
+using namespace vendor;
 
-// Direct launches run by default. They can be turned off to compare against
-// the staged path, or on an accelerator configuration that needs a different
-// stream setup.
-bool direct_launches_enabled() {
-    const char* disabled = std::getenv("TP_GCU_DISABLE_TOPSATEN");
-    if (disabled != nullptr && disabled[0] == '1') return false;
-    static const bool initialized = []() {
-        topsatenInit();
-        return true;
-    }();
-    return initialized;
+Tensor make_device_tensor(const Tensor& like, DType dtype) {
+    const int index = like.device().is_privateuse1()
+        ? static_cast<int>(like.device().index()) : current_device();
+    const size_t bytes = static_cast<size_t>(like.numel()) * elementSize(dtype);
+    Storage storage(bytes, &CachingAllocator::instance(),
+                    Device(DeviceType::PrivateUse1, index));
+    return Tensor(std::move(storage), like.sizes().vec(), dtype);
 }
 
-topsatenDataType_t dtype_of(const Tensor& tensor) {
-    switch (tensor.dtype()) {
-        case ScalarType::Float64: return TOPSATEN_DATA_F64;
-        case ScalarType::Float32: return TOPSATEN_DATA_FP32;
-        case ScalarType::Float16: return TOPSATEN_DATA_FP16;
-        case ScalarType::BFloat16: return TOPSATEN_DATA_BF16;
-        case ScalarType::Int64: return TOPSATEN_DATA_I64;
-        case ScalarType::UInt64: return TOPSATEN_DATA_U64;
-        case ScalarType::Int32: return TOPSATEN_DATA_I32;
-        case ScalarType::UInt32: return TOPSATEN_DATA_U32;
-        case ScalarType::Int16: return TOPSATEN_DATA_I16;
-        case ScalarType::UInt16: return TOPSATEN_DATA_U16;
-        case ScalarType::Int8: return TOPSATEN_DATA_I8;
-        case ScalarType::UInt8: return TOPSATEN_DATA_U8;
-        case ScalarType::Bool: return TOPSATEN_DATA_PRED;
-        default: return TOPSATEN_DATA_NONE;
-    }
+Tensor ensure_contiguous(const Tensor& tensor) {
+    if (tensor.is_contiguous()) return tensor;
+    Tensor dense = make_device_tensor(tensor, tensor.dtype());
+    if (vendor_launch_strided_copy(dense, tensor)) return dense;
+    copy_device(dense, tensor);
+    return dense;
 }
 
-bool supported(const Tensor& tensor) { return dtype_of(tensor) != TOPSATEN_DATA_NONE; }
-
-topsatenTensor view_of(const Tensor& tensor, std::vector<int64_t>& sizes,
-                       std::vector<int64_t>& strides) {
-    sizes = tensor.sizes().vec();
-    strides = tensor.strides();
-    // A rank-zero tensor is described as a single-element vector: the operator
-    // library rejects descriptors that carry no dimensions.
-    if (sizes.empty()) {
-        sizes.push_back(1);
-        strides.push_back(1);
-    }
-    topsatenSize_t shape(sizes.data(), static_cast<int64_t>(sizes.size()));
-    topsatenSize_t layout(strides.data(), static_cast<int64_t>(strides.size()));
-    return topsatenTensor(shape, layout, dtype_of(tensor), tensor.data_ptr());
+Tensor cast_device(const Tensor& src, DType dst_dtype) {
+    if (src.dtype() == dst_dtype) return src;
+    Tensor out = make_device_tensor(src, dst_dtype);
+    if (!vendor_launch_cast(src, out)) launch_cast(src, out);
+    return out;
 }
-
-topsatenScalar_t scalar_of(double value, DType dtype) {
-    topsatenScalar_t result;
-    switch (dtype) {
-        case ScalarType::Int8:
-        case ScalarType::UInt8:
-        case ScalarType::Int16:
-        case ScalarType::UInt16:
-        case ScalarType::Int32:
-        case ScalarType::UInt32:
-        case ScalarType::Int64:
-        case ScalarType::UInt64:
-        case ScalarType::Bool:
-            result.dtype = TOPSATEN_DATA_I64;
-            result.ival = static_cast<int64_t>(value);
-            break;
-        default:
-            result.dtype = TOPSATEN_DATA_FP32;
-            result.fval = value;
-            break;
-    }
-    return result;
-}
-
-bool ok(topsatenStatus_t status) { return status == TOPSATEN_STATUS_SUCCESS; }
-
-// On success the operator stays queued on the default stream, which is the
-// same stream the copy path and the next launch use, so results stay ordered
-// without a per-operator synchronization.
 
 } // namespace
 
 bool vendor_launch_unary(const Tensor& input, Tensor& output, UnaryOp op, double scalar) {
     if (!direct_launches_enabled()) return false;
     if (!supported(input) || !supported(output)) return false;
-    if (!input.is_contiguous() || !output.is_contiguous()) return false;
-    std::vector<int64_t> in_sizes, in_strides, out_sizes, out_strides;
-    topsatenTensor source = view_of(input, in_sizes, in_strides);
-    topsatenTensor target = view_of(output, out_sizes, out_strides);
+    if (!output.is_contiguous()) return false;
+    Tensor in_c = ensure_contiguous(input);
+    if (is_gcu300() && in_c.dtype() == ScalarType::Int64 && output.dtype() == ScalarType::Int64) {
+        Tensor in32 = cast_device(in_c, ScalarType::Int32);
+        Tensor out32 = make_device_tensor(output, ScalarType::Int32);
+        if (vendor_launch_unary(in32, out32, op, scalar)) {
+            if (vendor_launch_cast(out32, output)) return true;
+        }
+        return false;
+    }
+    TensorView source(in_c);
+    TensorView target(output);
     topsatenStatus_t status = TOPSATEN_STATUS_SUCCESS;
     switch (op) {
         case UnaryOp::Abs: status = topsatenAbs(target, source); break;
@@ -129,6 +87,18 @@ bool vendor_launch_unary(const Tensor& input, Tensor& output, UnaryOp op, double
         case UnaryOp::Log2: status = topsatenLog2(target, source); break;
         case UnaryOp::Log10: status = topsatenLog10(target, source); break;
         case UnaryOp::Trunc: status = topsatenTrunc(target, source); break;
+        case UnaryOp::Sign: status = topsatenSign(target, source); break;
+        case UnaryOp::Erf: status = topsatenErf(target, source); break;
+        case UnaryOp::Ceil: status = topsatenCeil(target, source); break;
+        case UnaryOp::Floor: status = topsatenFloor(target, source); break;
+        case UnaryOp::Round: status = topsatenRound(target, source); break;
+        case UnaryOp::Reciprocal: status = topsatenReciprocal(target, source); break;
+        case UnaryOp::Softplus:
+            status = topsatenSoftplus(target, source);
+            break;
+        case UnaryOp::Hardtanh:
+            status = topsatenHardtanh(target, source);
+            break;
         case UnaryOp::Mish: status = topsatenMish(target, source); break;
         case UnaryOp::Hardswish: status = topsatenHardswish(target, source); break;
         case UnaryOp::Hardsigmoid: status = topsatenHardsigmoid(target, source); break;
@@ -156,17 +126,37 @@ bool vendor_launch_unary(const Tensor& input, Tensor& output, UnaryOp op, double
     return ok(status);
 }
 
-bool vendor_launch_pow_scalar(const Tensor&, Tensor&, double) { return false; }
+bool vendor_launch_pow_scalar(const Tensor& input, Tensor& output, double exponent) {
+    if (!direct_launches_enabled()) return false;
+    if (!supported(input) || !supported(output)) return false;
+    if (!input.is_contiguous() || !output.is_contiguous()) return false;
+    TensorView source(input);
+    TensorView target(output);
+    return ok(topsatenPow(target, source, scalar_of(exponent, output.dtype())));
+}
 
 bool vendor_launch_binary(const Tensor& lhs, const Tensor& rhs, Tensor& output,
                           BinaryOp op, double alpha) {
     if (!direct_launches_enabled()) return false;
     if (!supported(lhs) || !supported(rhs) || !supported(output)) return false;
-    if (!lhs.is_contiguous() || !rhs.is_contiguous() || !output.is_contiguous()) return false;
-    std::vector<int64_t> a_sizes, a_strides, b_sizes, b_strides, o_sizes, o_strides;
-    topsatenTensor a = view_of(lhs, a_sizes, a_strides);
-    topsatenTensor b = view_of(rhs, b_sizes, b_strides);
-    topsatenTensor out = view_of(output, o_sizes, o_strides);
+    if (!output.is_contiguous()) return false;
+    Tensor lhs_c = ensure_contiguous(lhs);
+    Tensor rhs_c = ensure_contiguous(rhs);
+    // Third-generation hardware executes 32-bit integer arithmetic natively,
+    // while 64-bit integer kernels fall back to slow software emulation.
+    if (is_gcu300() && lhs_c.dtype() == ScalarType::Int64 &&
+        rhs_c.dtype() == ScalarType::Int64 && output.dtype() == ScalarType::Int64) {
+        Tensor lhs32 = cast_device(lhs_c, ScalarType::Int32);
+        Tensor rhs32 = cast_device(rhs_c, ScalarType::Int32);
+        Tensor out32 = make_device_tensor(output, ScalarType::Int32);
+        if (vendor_launch_binary(lhs32, rhs32, out32, op, alpha)) {
+            if (vendor_launch_cast(out32, output)) return true;
+        }
+        return false;
+    }
+    TensorView a(lhs_c);
+    TensorView b(rhs_c);
+    TensorView out(output);
     topsatenStatus_t status = TOPSATEN_STATUS_SUCCESS;
     switch (op) {
         case BinaryOp::Add:
@@ -184,15 +174,53 @@ bool vendor_launch_binary(const Tensor& lhs, const Tensor& rhs, Tensor& output,
             if (alpha != 1.0) return false;
             status = topsatenDiv(out, a, b, static_cast<const char*>(nullptr));
             break;
+        case BinaryOp::Pow:
+            if (alpha != 1.0) return false;
+            status = topsatenPow(out, a, b);
+            break;
+        case BinaryOp::Atan2:
+            if (alpha != 1.0) return false;
+            status = topsatenAtan2(out, a, b);
+            break;
         case BinaryOp::Minimum: status = topsatenMinimum(out, a, b); break;
         case BinaryOp::Maximum: status = topsatenMaximum(out, a, b); break;
+        case BinaryOp::Fmod:
+            if (alpha != 1.0) return false;
+            status = topsatenFmod(out, a, b);
+            break;
+        case BinaryOp::Remainder:
+            if (alpha != 1.0) return false;
+            status = topsatenRemainder(out, a, b);
+            break;
+        case BinaryOp::FloorDivide:
+            if (alpha != 1.0) return false;
+            status = topsatenFloorDivide(out, a, b);
+            break;
         default:
             return false;
     }
     return ok(status);
 }
 
-bool vendor_launch_affine(const Tensor&, Tensor&, double, double) { return false; }
+bool vendor_launch_affine(const Tensor& input, Tensor& output, double scale, double bias) {
+    if (!direct_launches_enabled()) return false;
+    if (!supported(input) || !supported(output)) return false;
+    if (!input.is_contiguous() || !output.is_contiguous()) return false;
+    TensorView source(input);
+    TensorView target(output);
+    const DType dt = output.dtype();
+    if (scale == 1.0 && bias == 0.0) {
+        return ok(topsatenCopy(target, source, false));
+    }
+    if (scale == 1.0) {
+        return ok(topsatenAdd(target, source, scalar_of(bias, dt), scalar_of(1.0, dt)));
+    }
+    if (bias == 0.0) {
+        return ok(topsatenMul(target, source, scalar_of(scale, dt)));
+    }
+    if (!ok(topsatenMul(target, source, scalar_of(scale, dt)))) return false;
+    return ok(topsatenAdd(target, target, scalar_of(bias, dt), scalar_of(1.0, dt)));
+}
 
 bool vendor_launch_reduce(const Tensor& input, Tensor& output, int64_t dim,
                           ReduceOp op, bool keepdim) {
@@ -201,9 +229,8 @@ bool vendor_launch_reduce(const Tensor& input, Tensor& output, int64_t dim,
     if (!input.is_contiguous() || !output.is_contiguous()) return false;
     if (dim < 0) dim += static_cast<int64_t>(input.dim());
     if (dim < 0 || dim >= static_cast<int64_t>(input.dim())) return false;
-    std::vector<int64_t> in_sizes, in_strides, out_sizes, out_strides;
-    topsatenTensor source = view_of(input, in_sizes, in_strides);
-    topsatenTensor target = view_of(output, out_sizes, out_strides);
+    TensorView source(input);
+    TensorView target(output);
     const int32_t axis = static_cast<int32_t>(dim);
     int64_t axis_value = dim;
     topsatenSize_t dims(&axis_value, 1);
@@ -233,9 +260,8 @@ bool vendor_launch_reduce_all(const Tensor& input, Tensor& output, ReduceOp op) 
     if (!direct_launches_enabled()) return false;
     if (!supported(input) || !supported(output)) return false;
     if (!input.is_contiguous() || !output.is_contiguous()) return false;
-    std::vector<int64_t> in_sizes, in_strides, out_sizes, out_strides;
-    topsatenTensor source = view_of(input, in_sizes, in_strides);
-    topsatenTensor target = view_of(output, out_sizes, out_strides);
+    TensorView source(input);
+    TensorView target(output);
     const topsatenDataType_t data_type = dtype_of(output);
     topsatenStatus_t status = TOPSATEN_STATUS_SUCCESS;
     switch (op) {
@@ -254,9 +280,8 @@ bool vendor_launch_softmax(const Tensor& input, Tensor& output, int64_t dim, boo
     if (!input.is_contiguous() || !output.is_contiguous()) return false;
     if (dim < 0) dim += static_cast<int64_t>(input.dim());
     if (dim < 0 || dim >= static_cast<int64_t>(input.dim())) return false;
-    std::vector<int64_t> in_sizes, in_strides, out_sizes, out_strides;
-    topsatenTensor source = view_of(input, in_sizes, in_strides);
-    topsatenTensor target = view_of(output, out_sizes, out_strides);
+    TensorView source(input);
+    TensorView target(output);
     const topsatenStatus_t status = log
         ? topsatenLogSoftmaxForward(target, source, dim)
         : topsatenSoftmaxForward(target, source, dim);
@@ -266,17 +291,15 @@ bool vendor_launch_softmax(const Tensor& input, Tensor& output, int64_t dim, boo
 bool vendor_launch_fill(Tensor& output, double value) {
     if (!direct_launches_enabled()) return false;
     if (!supported(output) || !output.is_contiguous()) return false;
-    std::vector<int64_t> sizes, strides;
-    topsatenTensor target = view_of(output, sizes, strides);
+    TensorView target(output);
     return ok(topsatenFill_(target, scalar_of(value, output.dtype())));
 }
 
 bool vendor_launch_strided_copy(Tensor& dst, const Tensor& src) {
     if (!direct_launches_enabled()) return false;
     if (!supported(dst) || !supported(src)) return false;
-    std::vector<int64_t> d_sizes, d_strides, s_sizes, s_strides;
-    topsatenTensor target = view_of(dst, d_sizes, d_strides);
-    topsatenTensor source = view_of(src, s_sizes, s_strides);
+    TensorView target(dst);
+    TensorView source(src);
     return ok(topsatenCopy(target, source, /*non_blocking=*/false));
 }
 
@@ -284,9 +307,8 @@ bool vendor_launch_cast(const Tensor& src, Tensor& dst) {
     if (!direct_launches_enabled()) return false;
     if (!supported(dst) || !supported(src)) return false;
     if (!src.is_contiguous() || !dst.is_contiguous()) return false;
-    std::vector<int64_t> d_sizes, d_strides, s_sizes, s_strides;
-    topsatenTensor target = view_of(dst, d_sizes, d_strides);
-    topsatenTensor source = view_of(src, s_sizes, s_strides);
+    TensorView target(dst);
+    TensorView source(src);
     topsatenDataType_t dtype = dtype_of(dst);
     return ok(topsatenTo(target, source, dtype, /*non_blocking=*/false,
                          /*copy=*/false, TOPSATEN_MEMORY_PRESERVE));
@@ -298,24 +320,20 @@ bool vendor_launch_matmul(const Tensor& a, const Tensor& b, Tensor& out,
     if (!supported(a) || !supported(b) || !supported(out)) return false;
     if (transpose_a || transpose_b) return false;
     if (!a.is_contiguous() || !b.is_contiguous() || !out.is_contiguous()) return false;
-    std::vector<int64_t> a_sizes, a_strides, b_sizes, b_strides, o_sizes, o_strides;
-    topsatenTensor lhs = view_of(a, a_sizes, a_strides);
-    topsatenTensor rhs = view_of(b, b_sizes, b_strides);
-    topsatenTensor result = view_of(out, o_sizes, o_strides);
-    if (!ok(topsatenMatmul(result, lhs, rhs))) return false;
-    return true;
+    TensorView lhs(a);
+    TensorView rhs(b);
+    TensorView result(out);
+    return ok(topsatenMatmul(result, lhs, rhs));
 }
 
 bool vendor_launch_batched_matmul(const Tensor& a, const Tensor& b, Tensor& out) {
     if (!direct_launches_enabled()) return false;
     if (!supported(a) || !supported(b) || !supported(out)) return false;
     if (!a.is_contiguous() || !b.is_contiguous() || !out.is_contiguous()) return false;
-    const auto sizes = a.sizes().vec();
-    if (sizes.size() != 3) return false;
-    std::vector<int64_t> a_sizes, a_strides, b_sizes, b_strides, o_sizes, o_strides;
-    topsatenTensor lhs = view_of(a, a_sizes, a_strides);
-    topsatenTensor rhs = view_of(b, b_sizes, b_strides);
-    topsatenTensor result = view_of(out, o_sizes, o_strides);
+    if (a.dim() != 3) return false;
+    TensorView lhs(a);
+    TensorView rhs(b);
+    TensorView result(out);
     return ok(topsatenBmm(result, lhs, rhs));
 }
 
@@ -326,14 +344,12 @@ bool vendor_launch_layer_norm(const Tensor& input, const Tensor& weight,
     if (!supported(input) || !supported(output)) return false;
     if (!input.is_contiguous() || !output.is_contiguous()) return false;
     if (!supported(weight) || !supported(bias)) return false;
-    std::vector<int64_t> in_sizes, in_strides, out_sizes, out_strides;
-    std::vector<int64_t> w_sizes, w_strides, b_sizes, b_strides;
-    topsatenTensor source = view_of(input, in_sizes, in_strides);
-    topsatenTensor target = view_of(output, out_sizes, out_strides);
-    topsatenTensor gamma = view_of(weight, w_sizes, w_strides);
-    topsatenTensor beta = view_of(bias, b_sizes, b_strides);
-    std::vector<int64_t> shape = normalized_shape;
-    topsatenSize_t norm_shape(shape.data(), static_cast<int64_t>(shape.size()));
+    TensorView source(input);
+    TensorView target(output);
+    TensorView gamma(weight);
+    TensorView beta(bias);
+    topsatenSize_t norm_shape(const_cast<int64_t*>(normalized_shape.data()),
+                              static_cast<int64_t>(normalized_shape.size()));
     topsatenScalar_t epsilon;
     epsilon.dtype = TOPSATEN_DATA_FP32;
     epsilon.fval = eps;
@@ -351,22 +367,81 @@ bool vendor_launch_native_layer_norm(const Tensor& input, const Tensor& weight,
     }
     if (!input.is_contiguous() || !output.is_contiguous()) return false;
     if (!weight.is_contiguous() || !bias.is_contiguous()) return false;
-    std::vector<int64_t> in_sizes, in_strides, out_sizes, out_strides;
-    std::vector<int64_t> w_sizes, w_strides, b_sizes, b_strides;
-    std::vector<int64_t> m_sizes, m_strides, r_sizes, r_strides;
-    topsatenTensor source = view_of(input, in_sizes, in_strides);
-    topsatenTensor target = view_of(output, out_sizes, out_strides);
-    topsatenTensor gamma = view_of(weight, w_sizes, w_strides);
-    topsatenTensor beta = view_of(bias, b_sizes, b_strides);
-    topsatenTensor mean_view = view_of(mean, m_sizes, m_strides);
-    topsatenTensor rstd_view = view_of(rstd, r_sizes, r_strides);
-    std::vector<int64_t> shape = normalized_shape;
-    topsatenSize_t norm_shape(shape.data(), static_cast<int64_t>(shape.size()));
+    TensorView source(input);
+    TensorView target(output);
+    TensorView gamma(weight);
+    TensorView beta(bias);
+    TensorView mean_view(mean);
+    TensorView rstd_view(rstd);
+    topsatenSize_t norm_shape(const_cast<int64_t*>(normalized_shape.data()),
+                              static_cast<int64_t>(normalized_shape.size()));
     topsatenScalar_t epsilon;
     epsilon.dtype = TOPSATEN_DATA_FP32;
     epsilon.fval = eps;
     return ok(topsatenNativeLayerNorm(target, mean_view, rstd_view, source,
                                       norm_shape, gamma, beta, epsilon));
+}
+
+bool vendor_launch_arg_reduce(const Tensor& input, Tensor& output, int64_t dim,
+                              bool keepdim, bool is_max) {
+    if (!direct_launches_enabled()) return false;
+    if (!supported(input) || !supported(output)) return false;
+    if (!input.is_contiguous() || !output.is_contiguous()) return false;
+    // Index results are 64-bit on the framework side; the operator library
+    // reports them as 32-bit below the fourth accelerator generation.
+    if (output.dtype() == ScalarType::Int64) {
+        static const bool accepts_int64 = [] {
+            gcu_sdk::DeviceProperties props{};
+            return !gcu_sdk::device_properties(-1, props) || props.major >= 4;
+        }();
+        if (!accepts_int64) return false;
+    }
+    std::vector<int64_t> in_sizes, in_strides, out_sizes, out_strides;
+    topsatenTensor source = view_of(input, in_sizes, in_strides);
+    topsatenTensor target = view_of(output, out_sizes, out_strides);
+    if (dim < 0) dim += static_cast<int64_t>(input.dim());
+    topsatenScalar_t axis;
+    if (dim < 0) {
+        axis.dtype = TOPSATEN_DATA_NONE;
+    } else {
+        axis.dtype = TOPSATEN_DATA_I64;
+        axis.ival = dim;
+    }
+    const topsatenStatus_t status = is_max
+        ? topsatenArgmax(target, source, axis, keepdim)
+        : topsatenArgmin(target, source, axis, keepdim);
+    return ok(status);
+}
+
+bool vendor_launch_cumulative(const Tensor& input, Tensor& output, int64_t dim,
+                              bool product) {
+    if (!direct_launches_enabled()) return false;
+    if (!supported(input) || !supported(output)) return false;
+    if (!input.is_contiguous() || !output.is_contiguous()) return false;
+    if (dim < 0) dim += static_cast<int64_t>(input.dim());
+    if (dim < 0 || dim >= static_cast<int64_t>(input.dim())) return false;
+    std::vector<int64_t> in_sizes, in_strides, out_sizes, out_strides;
+    topsatenTensor source = view_of(input, in_sizes, in_strides);
+    topsatenTensor target = view_of(output, out_sizes, out_strides);
+    const int32_t axis = static_cast<int32_t>(dim);
+    const topsatenDataType_t data_type = dtype_of(output);
+    const topsatenStatus_t status = product
+        ? topsatenCumprod(target, source, axis, data_type)
+        : topsatenCumsum(target, source, axis, data_type);
+    return ok(status);
+}
+
+bool vendor_launch_logsumexp(const Tensor& input, Tensor& output,
+                             const std::vector<int64_t>& dim, bool keepdim) {
+    if (!direct_launches_enabled()) return false;
+    if (!supported(input) || !supported(output)) return false;
+    if (!input.is_contiguous() || !output.is_contiguous()) return false;
+    std::vector<int64_t> in_sizes, in_strides, out_sizes, out_strides;
+    topsatenTensor source = view_of(input, in_sizes, in_strides);
+    topsatenTensor target = view_of(output, out_sizes, out_strides);
+    std::vector<int64_t> dims = dim;
+    topsatenSize_t dimensions(dims.data(), static_cast<int64_t>(dims.size()));
+    return ok(topsatenLogsumexp(target, source, dimensions, keepdim));
 }
 
 } // namespace gcu

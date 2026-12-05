@@ -180,6 +180,8 @@ double apply_binary(BinaryOp op, double a, double b, double alpha) {
         case BinaryOp::Maximum: return std::max(a, b);
         case BinaryOp::Atan2: return std::atan2(a, b);
         case BinaryOp::Fmod: return std::fmod(a, b);
+        case BinaryOp::Remainder: return a - b * std::floor(a / b);
+        case BinaryOp::FloorDivide: return std::floor(a / b);
     }
     return a;
 }
@@ -385,6 +387,114 @@ void host_launch_reduce_all(const Tensor& input, Tensor& output, ReduceOp op) {
     }
     if (op == ReduceOp::Mean) acc /= static_cast<double>(values.size());
     publish(output, host_result(output, {}, {acc}, output.dtype()));
+    note_device_launch();
+}
+
+void host_launch_arg_reduce(const Tensor& input, Tensor& output, int64_t dim,
+                            bool keepdim, bool is_max) {
+    auto values = values_of(input);
+    const auto sizes = input.sizes().vec();
+    check(!values.empty(), "cannot reduce an empty tensor");
+    std::vector<double> result(static_cast<size_t>(output.numel()));
+    if (dim < 0) {
+        int64_t best = 0;
+        for (int64_t i = 1; i < static_cast<int64_t>(values.size()); ++i) {
+            const bool better = is_max ? values[i] > values[static_cast<size_t>(best)]
+                                       : values[i] < values[static_cast<size_t>(best)];
+            if (better) best = i;
+        }
+        result[0] = static_cast<double>(best);
+    } else {
+        int64_t before = 1, after = 1;
+        for (size_t i = 0; i < sizes.size(); ++i) {
+            if (static_cast<int64_t>(i) < dim) before *= sizes[i];
+            else if (static_cast<int64_t>(i) > dim) after *= sizes[i];
+        }
+        const int64_t along = sizes[static_cast<size_t>(dim)];
+        for (int64_t o = 0; o < before; ++o) {
+            for (int64_t a = 0; a < after; ++a) {
+                int64_t best = 0;
+                double acc = values[static_cast<size_t>((o * along) * after + a)];
+                for (int64_t d = 1; d < along; ++d) {
+                    const double candidate =
+                        values[static_cast<size_t>((o * along + d) * after + a)];
+                    const bool better = is_max ? candidate > acc : candidate < acc;
+                    if (better) { acc = candidate; best = d; }
+                }
+                result[static_cast<size_t>(o * after + a)] = static_cast<double>(best);
+            }
+        }
+    }
+    (void)keepdim;
+    publish(output, host_result(output, output.sizes().vec(), result, ScalarType::Int64));
+    note_device_launch();
+}
+
+void host_launch_cumulative(const Tensor& input, Tensor& output, int64_t dim,
+                            bool product) {
+    auto values = values_of(input);
+    const auto sizes = input.sizes().vec();
+    if (dim < 0) dim += static_cast<int64_t>(sizes.size());
+    int64_t before = 1, after = 1;
+    for (size_t i = 0; i < sizes.size(); ++i) {
+        if (static_cast<int64_t>(i) < dim) before *= sizes[i];
+        else if (static_cast<int64_t>(i) > dim) after *= sizes[i];
+    }
+    const int64_t along = sizes[static_cast<size_t>(dim)];
+    for (int64_t o = 0; o < before; ++o) {
+        for (int64_t a = 0; a < after; ++a) {
+            double acc = product ? 1.0 : 0.0;
+            for (int64_t d = 0; d < along; ++d) {
+                const size_t at = static_cast<size_t>((o * along + d) * after + a);
+                acc = product ? acc * values[at] : acc + values[at];
+                values[at] = acc;
+            }
+        }
+    }
+    publish(output, host_result(output, output.sizes().vec(), values, output.dtype()));
+    note_device_launch();
+}
+
+void host_launch_logsumexp(const Tensor& input, Tensor& output,
+                           const std::vector<int64_t>& dim, bool keepdim) {
+    auto values = values_of(input);
+    const auto in_sizes = input.sizes().vec();
+    const auto out_sizes = output.sizes().vec();
+    const int64_t out_count = output.numel();
+    std::vector<double> maximum(static_cast<size_t>(out_count), -INFINITY);
+    std::vector<double> total(static_cast<size_t>(out_count), 0.0);
+    std::vector<bool> reduced(in_sizes.size(), false);
+    for (int64_t axis : dim) {
+        int64_t resolved = axis < 0 ? axis + static_cast<int64_t>(in_sizes.size()) : axis;
+        reduced[static_cast<size_t>(resolved)] = true;
+    }
+    auto out_flat = [&](const std::vector<int64_t>& coordinates) -> int64_t {
+        std::vector<int64_t> kept;
+        for (size_t i = 0; i < coordinates.size(); ++i) {
+            if (!reduced[i]) kept.push_back(coordinates[i]);
+        }
+        if (out_sizes.empty()) return 0;
+        return flat_index(kept, out_sizes);
+    };
+    for (int64_t i = 0; i < static_cast<int64_t>(values.size()); ++i) {
+        const auto coordinates = unravel(i, in_sizes, -1, false);
+        const int64_t slot = out_flat(coordinates);
+        maximum[static_cast<size_t>(slot)] =
+            std::max(maximum[static_cast<size_t>(slot)], values[static_cast<size_t>(i)]);
+    }
+    for (int64_t i = 0; i < static_cast<int64_t>(values.size()); ++i) {
+        const auto coordinates = unravel(i, in_sizes, -1, false);
+        const int64_t slot = out_flat(coordinates);
+        total[static_cast<size_t>(slot)] +=
+            std::exp(values[static_cast<size_t>(i)] - maximum[static_cast<size_t>(slot)]);
+    }
+    std::vector<double> result(static_cast<size_t>(out_count));
+    for (int64_t i = 0; i < out_count; ++i) {
+        result[static_cast<size_t>(i)] =
+            std::log(total[static_cast<size_t>(i)]) + maximum[static_cast<size_t>(i)];
+    }
+    (void)keepdim;
+    publish(output, host_result(output, output.sizes().vec(), result, output.dtype()));
     note_device_launch();
 }
 
@@ -730,6 +840,35 @@ void launch_native_layer_norm(const Tensor& input, const Tensor& weight,
         }))
         host_launch_native_layer_norm(input, weight, bias, output, mean, rstd,
                                       normalized_shape, eps);
+#endif
+}
+
+void launch_arg_reduce(const Tensor& input, Tensor& output, int64_t dim,
+                       bool keepdim, bool is_max) {
+#if defined(TP_GCU_SIMULATION)
+    host_launch_arg_reduce(input, output, dim, keepdim, is_max);
+#else
+    if (!direct([&] { return vendor_launch_arg_reduce(input, output, dim, keepdim, is_max); }))
+        host_launch_arg_reduce(input, output, dim, keepdim, is_max);
+#endif
+}
+
+void launch_cumulative(const Tensor& input, Tensor& output, int64_t dim, bool product) {
+#if defined(TP_GCU_SIMULATION)
+    host_launch_cumulative(input, output, dim, product);
+#else
+    if (!direct([&] { return vendor_launch_cumulative(input, output, dim, product); }))
+        host_launch_cumulative(input, output, dim, product);
+#endif
+}
+
+void launch_logsumexp(const Tensor& input, Tensor& output,
+                      const std::vector<int64_t>& dim, bool keepdim) {
+#if defined(TP_GCU_SIMULATION)
+    host_launch_logsumexp(input, output, dim, keepdim);
+#else
+    if (!direct([&] { return vendor_launch_logsumexp(input, output, dim, keepdim); }))
+        host_launch_logsumexp(input, output, dim, keepdim);
 #endif
 }
 

@@ -77,6 +77,56 @@ Tensor amin_kernel(const Tensor& self, const std::vector<int64_t>& dim, bool kee
     return reduced(self, dim, keepdim, self.dtype(), ReduceOp::Min);
 }
 
+Tensor prod_kernel(const Tensor& self, DType dtype) {
+    return reduced(self, {}, false, resolve_dtype(dtype, self.dtype()), ReduceOp::Prod);
+}
+
+Tensor prod_dim_kernel(const Tensor& self, const std::vector<int64_t>& dim,
+                       bool keepdim, DType dtype) {
+    return reduced(self, dim, keepdim, resolve_dtype(dtype, self.dtype()), ReduceOp::Prod);
+}
+
+Tensor prod_dim_single_kernel(const Tensor& self, int64_t dim, bool keepdim,
+                              std::optional<DType> dtype) {
+    return reduced(self, {dim}, keepdim,
+                   resolve_dtype(dtype.value_or(self.dtype()), self.dtype()),
+                   ReduceOp::Prod);
+}
+
+Tensor cumulative_kernel(const Tensor& self, int64_t dim,
+                         std::optional<DType> dtype, bool product) {
+    const DType out_dtype = dtype.has_value() ? dtype.value() : self.dtype();
+    Tensor out = result_on(self, self.sizes().vec(), out_dtype);
+    launch_cumulative(self, out, dim, product);
+    return out;
+}
+
+Tensor cumsum_kernel(const Tensor& self, int64_t dim, std::optional<DType> dtype) {
+    return cumulative_kernel(self, dim, dtype, false);
+}
+
+Tensor cumprod_kernel(const Tensor& self, int64_t dim, std::optional<DType> dtype) {
+    return cumulative_kernel(self, dim, dtype, true);
+}
+
+Tensor logsumexp_kernel(const Tensor& self, const std::vector<int64_t>& dim,
+                        bool keepdim) {
+    std::vector<int64_t> sizes;
+    const auto original = self.sizes().vec();
+    std::vector<bool> reduced(original.size(), false);
+    for (int64_t axis : dim) {
+        int64_t resolved = axis < 0 ? axis + static_cast<int64_t>(original.size()) : axis;
+        reduced[static_cast<size_t>(resolved)] = true;
+    }
+    for (size_t i = 0; i < original.size(); ++i) {
+        if (!reduced[i]) sizes.push_back(original[i]);
+        else if (keepdim) sizes.push_back(1);
+    }
+    Tensor out = result_on(self, sizes, self.dtype());
+    launch_logsumexp(self, out, dim, keepdim);
+    return out;
+}
+
 Tensor softmax_kernel(const Tensor& self, int64_t dim, bool) {
     return softmax_like(self, dim, self.dtype(), false);
 }
@@ -94,6 +144,12 @@ TENSORPLAY_LIBRARY_IMPL(PrivateUse1, GcuReduceKernels) {
     m.impl("mean.dim", static_cast<sig::mean__dim*>(&mean_dim_kernel));
     m.impl("amax", static_cast<sig::amax*>(&amax_kernel));
     m.impl("amin", static_cast<sig::amin*>(&amin_kernel));
+    m.impl("prod", static_cast<sig::prod*>(&prod_kernel));
+    m.impl("prod.dim_int", static_cast<sig::prod__dim_int*>(&prod_dim_single_kernel));
+    m.impl("prod.dim_IntList", static_cast<sig::prod__dim_IntList*>(&prod_dim_kernel));
+    m.impl("cumsum", static_cast<sig::cumsum*>(&cumsum_kernel));
+    m.impl("cumprod", static_cast<sig::cumprod*>(&cumprod_kernel));
+    m.impl("logsumexp", static_cast<sig::logsumexp*>(&logsumexp_kernel));
     m.impl("_softmax", static_cast<sig::_softmax*>(&softmax_kernel));
     m.impl("_log_softmax", static_cast<sig::_log_softmax*>(&log_softmax_kernel));
 }

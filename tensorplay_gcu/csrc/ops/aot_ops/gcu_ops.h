@@ -21,7 +21,7 @@ enum class UnaryOp : int {
 };
 
 enum class BinaryOp : int {
-    Add, Sub, Mul, Div, Pow, Minimum, Maximum, Atan2, Fmod
+    Add, Sub, Mul, Div, Pow, Minimum, Maximum, Atan2, Fmod, Remainder, FloorDivide
 };
 
 enum class ReduceOp : int { Sum, Mean, Max, Min, Prod };
@@ -84,6 +84,11 @@ void launch_native_layer_norm(const Tensor& input, const Tensor& weight,
                               Tensor& rstd,
                               const std::vector<int64_t>& normalized_shape,
                               double eps);
+void launch_arg_reduce(const Tensor& input, Tensor& output, int64_t dim,
+                       bool keepdim, bool is_max);
+void launch_cumulative(const Tensor& input, Tensor& output, int64_t dim, bool product);
+void launch_logsumexp(const Tensor& input, Tensor& output,
+                      const std::vector<int64_t>& dim, bool keepdim);
 
 // Direct operator-library implementations. They report whether they handled
 // the call so the dispatcher can fall back to the staged kernels.
@@ -111,6 +116,12 @@ bool vendor_launch_native_layer_norm(const Tensor& input, const Tensor& weight,
                                      Tensor& mean, Tensor& rstd,
                                      const std::vector<int64_t>& normalized_shape,
                                      double eps);
+bool vendor_launch_arg_reduce(const Tensor& input, Tensor& output, int64_t dim,
+                              bool keepdim, bool is_max);
+bool vendor_launch_cumulative(const Tensor& input, Tensor& output, int64_t dim,
+                              bool product);
+bool vendor_launch_logsumexp(const Tensor& input, Tensor& output,
+                             const std::vector<int64_t>& dim, bool keepdim);
 #endif
 
 } // namespace gcu

@@ -41,31 +41,62 @@ DType binary_dtype(const Tensor& lhs, const Tensor& rhs, bool scalar_float = fal
 }
 
 std::vector<int64_t> broadcast_shape(const Tensor& a, const Tensor& b) {
-    const auto as = a.sizes().vec();
-    const auto bs = b.sizes().vec();
-    std::vector<int64_t> result(std::max(as.size(), bs.size()), 1);
-    for (size_t i = 0; i < result.size(); ++i) {
-        const int64_t av = i < as.size() ? as[as.size() - result.size() + i] : 1;
-        const int64_t bv = i < bs.size() ? bs[bs.size() - result.size() + i] : 1;
+    const auto as = a.sizes();
+    const auto bs = b.sizes();
+    const size_t rank = std::max(as.size(), bs.size());
+    std::vector<int64_t> result(rank, 1);
+    for (size_t i = 0; i < rank; ++i) {
+        const int64_t av = i + as.size() >= rank ? as[i + as.size() - rank] : 1;
+        const int64_t bv = i + bs.size() >= rank ? bs[i + bs.size() - rank] : 1;
         result[i] = av == 1 ? bv : av;
     }
     return result;
 }
 
+bool same_sizes(const Tensor& a, const Tensor& b) {
+    const auto as = a.sizes();
+    const auto bs = b.sizes();
+    if (as.size() != bs.size()) return false;
+    for (size_t i = 0; i < as.size(); ++i) {
+        if (as[i] != bs[i]) return false;
+    }
+    return true;
+}
+
 Tensor binary(const Tensor& lhs, const Tensor& rhs, BinaryOp op,
               DType dtype, double alpha = 1.0) {
-    Tensor result = make_result(lhs, dtype);
-    if (result.sizes().vec() != broadcast_shape(lhs, rhs)) {
-        const size_t bytes = static_cast<size_t>(
-            numel_of(broadcast_shape(lhs, rhs))) * elementSize(dtype);
-        const int index = lhs.device().is_privateuse1()
-            ? static_cast<int>(lhs.device().index()) : current_device();
-        Storage storage(bytes, &CachingAllocator::instance(),
-                        Device(DeviceType::PrivateUse1, index));
-        result = Tensor(std::move(storage), broadcast_shape(lhs, rhs), dtype);
+    if (same_sizes(lhs, rhs)) {
+        Tensor result = make_result(lhs, dtype);
+        launch_binary(lhs, rhs, result, op, alpha);
+        return result;
     }
+    const auto shape = broadcast_shape(lhs, rhs);
+    const size_t bytes = static_cast<size_t>(numel_of(shape)) * elementSize(dtype);
+    const int index = lhs.device().is_privateuse1()
+        ? static_cast<int>(lhs.device().index()) : current_device();
+    Storage storage(bytes, &CachingAllocator::instance(),
+                    Device(DeviceType::PrivateUse1, index));
+    Tensor result(std::move(storage), shape, dtype);
     launch_binary(lhs, rhs, result, op, alpha);
     return result;
+}
+
+Tensor scalar_tensor(const Tensor& like, double value, DType dtype) {
+    const int index = like.device().is_privateuse1()
+        ? static_cast<int>(like.device().index()) : current_device();
+    Storage storage(static_cast<size_t>(elementSize(dtype)), &CachingAllocator::instance(),
+                    Device(DeviceType::PrivateUse1, index));
+    Tensor scalar(std::move(storage), {}, dtype);
+    launch_fill(scalar, value);
+    return scalar;
+}
+
+Tensor scalar_binary(const Tensor& self, const Scalar& other, BinaryOp op,
+                     bool scalar_on_left = false) {
+    const DType dtype = binary_dtype(self, self, self.dtype() == ScalarType::Float64);
+    Tensor operand = scalar_tensor(self, other.toDouble(), dtype);
+    if (scalar_on_left) return binary(operand, self, op, dtype);
+    return binary(self, operand, op, dtype);
 }
 
 Tensor& inplace(Tensor& self, const Tensor& value) {
@@ -187,6 +218,27 @@ Tensor maximum_kernel(const Tensor& self, const Tensor& other) {
 Tensor atan2_kernel(const Tensor& self, const Tensor& other) {
     return binary(self, other, BinaryOp::Atan2, binary_dtype(self, other));
 }
+Tensor fmod_kernel(const Tensor& self, const Tensor& other) {
+    return binary(self, other, BinaryOp::Fmod, binary_dtype(self, other));
+}
+Tensor fmod_scalar_kernel(const Tensor& self, const Scalar& other) {
+    return scalar_binary(self, other, BinaryOp::Fmod);
+}
+Tensor remainder_kernel(const Tensor& self, const Tensor& other) {
+    return binary(self, other, BinaryOp::Remainder, binary_dtype(self, other));
+}
+Tensor remainder_scalar_kernel(const Tensor& self, const Scalar& other) {
+    return scalar_binary(self, other, BinaryOp::Remainder);
+}
+Tensor remainder_scalar_tensor_kernel(const Scalar& self, const Tensor& other) {
+    return scalar_binary(other, self, BinaryOp::Remainder, true);
+}
+Tensor floor_divide_kernel(const Tensor& self, const Tensor& other) {
+    return binary(self, other, BinaryOp::FloorDivide, binary_dtype(self, other));
+}
+Tensor floor_divide_scalar_kernel(const Tensor& self, const Scalar& other) {
+    return scalar_binary(self, other, BinaryOp::FloorDivide);
+}
 
 Tensor& add_inplace(Tensor& self, const Tensor& other, const Scalar& alpha) {
     return inplace(self, add_kernel(self, other, alpha));
@@ -257,6 +309,15 @@ TENSORPLAY_LIBRARY_IMPL(PrivateUse1, GcuElementwiseKernels) {
     m.impl("minimum", static_cast<sig::minimum*>(&minimum_kernel));
     m.impl("maximum", static_cast<sig::maximum*>(&maximum_kernel));
     m.impl("atan2", static_cast<sig::atan2*>(&atan2_kernel));
+    m.impl("fmod.Tensor", static_cast<sig::fmod__Tensor*>(&fmod_kernel));
+    m.impl("fmod.Scalar", static_cast<sig::fmod__Scalar*>(&fmod_scalar_kernel));
+    m.impl("remainder.Tensor", static_cast<sig::remainder__Tensor*>(&remainder_kernel));
+    m.impl("remainder.Scalar", static_cast<sig::remainder__Scalar*>(&remainder_scalar_kernel));
+    m.impl("remainder.Scalar_Tensor",
+           static_cast<sig::remainder__Scalar_Tensor*>(&remainder_scalar_tensor_kernel));
+    m.impl("floor_divide", static_cast<sig::floor_divide*>(&floor_divide_kernel));
+    m.impl("floor_divide.Scalar",
+           static_cast<sig::floor_divide__Scalar*>(&floor_divide_scalar_kernel));
     m.impl("add_.Tensor", static_cast<sig::add___Tensor*>(&add_inplace));
     m.impl("sub_.Tensor", static_cast<sig::sub___Tensor*>(&sub_inplace));
     m.impl("mul_.Tensor", static_cast<sig::mul___Tensor*>(&mul_inplace));

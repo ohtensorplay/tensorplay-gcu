@@ -28,7 +28,7 @@ __all__ = [
     "default_generators",
 ]
 
-_STATE_WORDS = 4
+_STATE_WORDS = 6
 
 
 class Generator:

@@ -2,6 +2,7 @@
 // seed fully determines the values a device produces.
 
 #include <algorithm>
+#include <climits>
 #include <cmath>
 #include <optional>
 #include <utility>
@@ -94,20 +95,48 @@ double normal_value(DeviceRng& rng) { return rng.normal(); }
 #if !defined(TP_GCU_SIMULATION)
 using namespace topsaten;
 
-topsatenGenerator_t make_vendor_gen(int index) {
+topsatenGenerator_t make_vendor_gen(int index, uint64_t increment = 4) {
+    auto [seed, offset] = device_rng(index).philox_engine_inputs(increment);
     topsatenGenerator_t gen{};
-    gen.seed = device_rng(index).next_u64();
-    gen.offset = 0;
+    gen.seed = seed;
+    gen.offset = offset;
     return gen;
 }
 
-topsatenPhiloxState_t make_philox_state(int index) {
+topsatenPhiloxState_t make_philox_state(int index, uint64_t increment = 4) {
+    auto [seed, offset] = device_rng(index).philox_engine_inputs(increment);
     topsatenPhiloxState_t state{};
-    state.seed.val = device_rng(index).next_u64();
-    state.offset.val = 0;
+    state.seed.val = seed;
+    state.offset.val = offset;
     state.offset_intragraph = 0;
     state.captured = false;
     return state;
+}
+
+bool launch_vendor_randint_into(Tensor& target, int64_t low, int64_t high, int idx) {
+    if (!vendor::direct_launches_enabled() || !vendor::supported(target)) return false;
+    if (target.numel() == 0) return true;
+    const bool narrow = vendor::is_gcu300() && target.dtype() == ScalarType::Int64 &&
+                        low >= INT32_MIN && high <= INT32_MAX;
+    Tensor work = narrow
+        ? vendor::make_like_device(target, target.sizes().vec(), ScalarType::Int32)
+        : (target.is_contiguous()
+               ? target
+               : vendor::make_like_device(target, target.sizes().vec(), target.dtype()));
+    vendor::TensorView w_v(work);
+    auto state = make_philox_state(idx, static_cast<uint64_t>(work.numel()));
+    topsatenScalar_t to_s{};
+    to_s.dtype = TOPSATEN_DATA_I64;
+    to_s.ival = high;
+    if (!vendor::ok(topsatenRandom(w_v, low, to_s, state, vendor::stream()))) return false;
+    if (narrow) {
+        Tensor widened = vendor::to_int64_index(work);
+        copy_device(target, widened, false);
+    } else if (work.data_ptr() != target.data_ptr()) {
+        copy_device(target, work, false);
+    }
+    note_device_launch();
+    return true;
 }
 #endif
 
@@ -153,9 +182,17 @@ Tensor randint_impl(int64_t low, int64_t high, const std::vector<int64_t>& sizes
                     DType dtype, std::optional<Device> device) {
     const DType out_dtype = integer_dtype(dtype);
     check(high >= low, "randint needs high >= low");
+    const int idx = index_of(device);
+#if !defined(TP_GCU_SIMULATION)
+    if (high > low && vendor::direct_launches_enabled() &&
+        vendor::dtype_of(out_dtype) != TOPSATEN_DATA_NONE) {
+        Tensor result = make_on(sizes, out_dtype, idx);
+        if (launch_vendor_randint_into(result, low, high, idx)) return result;
+    }
+#endif
     const double from = static_cast<double>(low);
     const double span = static_cast<double>(high - low);
-    return generate(sizes, out_dtype, index_of(device), [from, span](DeviceRng& rng) {
+    return generate(sizes, out_dtype, idx, [from, span](DeviceRng& rng) {
         return from + std::floor(rng.uniform() * span);
     });
 }
@@ -207,13 +244,25 @@ Tensor rand_generator_kernel(const std::vector<int64_t>& sizes, std::optional<Ge
 
 Tensor& rand_out_kernel(const std::vector<int64_t>& sizes, Tensor& out) {
     (void)sizes;
+#if !defined(TP_GCU_SIMULATION)
+    if (vendor::direct_launches_enabled() && vendor::supported(out) && out.is_contiguous()) {
+        if (out.numel() == 0) return out;
+        const int idx = out.device().is_privateuse1()
+            ? static_cast<int>(out.device().index()) : current_device();
+        vendor::TensorView out_v(out);
+        auto state = make_philox_state(idx, static_cast<uint64_t>(out.numel()));
+        if (vendor::ok(topsatenRngUniform(out_v, 0.0, 1.0, state, vendor::stream()))) {
+            note_device_launch();
+            return out;
+        }
+    }
+#endif
     return generate_in_place(out, uniform_value);
 }
 
 Tensor& rand_generator_out_kernel(const std::vector<int64_t>& sizes, std::optional<Generator>,
                                   Tensor& out) {
-    (void)sizes;
-    return generate_in_place(out, uniform_value);
+    return rand_out_kernel(sizes, out);
 }
 
 Tensor rand_like_kernel(const Tensor& self, DType dtype, std::optional<Device> device) {
@@ -240,13 +289,25 @@ Tensor randn_generator_kernel(const std::vector<int64_t>& sizes, std::optional<G
 
 Tensor& randn_out_kernel(const std::vector<int64_t>& sizes, Tensor& out) {
     (void)sizes;
+#if !defined(TP_GCU_SIMULATION)
+    if (vendor::direct_launches_enabled() && vendor::supported(out) && out.is_contiguous()) {
+        if (out.numel() == 0) return out;
+        const int idx = out.device().is_privateuse1()
+            ? static_cast<int>(out.device().index()) : current_device();
+        vendor::TensorView out_v(out);
+        auto gen = make_vendor_gen(idx, static_cast<uint64_t>(out.numel()));
+        if (vendor::ok(topsatenNormal(out_v, 0.0, 1.0, gen, vendor::stream()))) {
+            note_device_launch();
+            return out;
+        }
+    }
+#endif
     return generate_in_place(out, normal_value);
 }
 
 Tensor& randn_generator_out_kernel(const std::vector<int64_t>& sizes, std::optional<Generator>,
                                    Tensor& out) {
-    (void)sizes;
-    return generate_in_place(out, normal_value);
+    return randn_out_kernel(sizes, out);
 }
 
 Tensor randn_like_kernel(const Tensor& self, DType dtype, std::optional<Device> device) {
@@ -280,6 +341,11 @@ Tensor randint_low_kernel(int64_t low, int64_t high, const std::vector<int64_t>&
 
 Tensor& randint_out_kernel(int64_t high, const std::vector<int64_t>& sizes, Tensor& out) {
     (void)sizes;
+#if !defined(TP_GCU_SIMULATION)
+    const int idx = out.device().is_privateuse1()
+        ? static_cast<int>(out.device().index()) : current_device();
+    if (high > 0 && launch_vendor_randint_into(out, 0, high, idx)) return out;
+#endif
     const double span = static_cast<double>(high);
     return generate_in_place(out, [span](DeviceRng& rng) {
         return std::floor(rng.uniform() * span);
@@ -290,6 +356,11 @@ Tensor& randint_low_generator_out_kernel(int64_t low, int64_t high,
                                          const std::vector<int64_t>& sizes,
                                          std::optional<Generator>, Tensor& out) {
     (void)sizes;
+#if !defined(TP_GCU_SIMULATION)
+    const int idx = out.device().is_privateuse1()
+        ? static_cast<int>(out.device().index()) : current_device();
+    if (high > low && launch_vendor_randint_into(out, low, high, idx)) return out;
+#endif
     const double from = static_cast<double>(low);
     const double span = static_cast<double>(high - low);
     return generate_in_place(out, [from, span](DeviceRng& rng) {
@@ -342,6 +413,19 @@ Tensor& randperm_out_kernel(int64_t n, Tensor& out) {
 Tensor bernoulli_kernel(const Tensor& self, std::optional<Generator>) {
     const int index = self.device().is_privateuse1()
         ? static_cast<int>(self.device().index()) : current_device();
+#if !defined(TP_GCU_SIMULATION)
+    if (vendor::direct_launches_enabled() && vendor::supported(self)) {
+        Tensor in_c = vendor::ensure_dense(self);
+        Tensor result = make_on(in_c.sizes().vec(), in_c.dtype(), index);
+        if (result.numel() == 0) return result;
+        vendor::TensorView out_v(result), in_v(in_c);
+        auto gen = make_vendor_gen(index, static_cast<uint64_t>(result.numel()));
+        if (vendor::ok(topsatenBernoulli(out_v, in_v, gen, vendor::stream()))) {
+            note_device_launch();
+            return result;
+        }
+    }
+#endif
     DeviceRng& rng = device_rng(index);
     auto values = values_of(self);
     for (double& value : values) value = rng.uniform() < value ? 1.0 : 0.0;
@@ -354,6 +438,18 @@ Tensor bernoulli_kernel(const Tensor& self, std::optional<Generator>) {
 Tensor bernoulli_p_kernel(const Tensor& self, double p, std::optional<Generator>) {
     const int index = self.device().is_privateuse1()
         ? static_cast<int>(self.device().index()) : current_device();
+#if !defined(TP_GCU_SIMULATION)
+    if (vendor::direct_launches_enabled() && vendor::supported(self)) {
+        Tensor result = make_on(self.sizes().vec(), self.dtype(), index);
+        if (result.numel() == 0) return result;
+        vendor::TensorView out_v(result);
+        auto gen = make_vendor_gen(index, static_cast<uint64_t>(result.numel()));
+        if (vendor::ok(topsatenBernoulli(out_v, p, gen, vendor::stream()))) {
+            note_device_launch();
+            return result;
+        }
+    }
+#endif
     DeviceRng& rng = device_rng(index);
     const int64_t count = self.numel();
     std::vector<double> values(static_cast<size_t>(count));
@@ -365,6 +461,19 @@ Tensor bernoulli_p_kernel(const Tensor& self, double p, std::optional<Generator>
 }
 
 Tensor& bernoulli_float_kernel(Tensor& self, double p, std::optional<Generator>) {
+#if !defined(TP_GCU_SIMULATION)
+    if (vendor::direct_launches_enabled() && vendor::supported(self) && self.is_contiguous()) {
+        if (self.numel() == 0) return self;
+        const int idx = self.device().is_privateuse1()
+            ? static_cast<int>(self.device().index()) : current_device();
+        vendor::TensorView self_v(self);
+        auto gen = make_vendor_gen(idx, static_cast<uint64_t>(self.numel()));
+        if (vendor::ok(topsatenBernoulli(self_v, p, gen, vendor::stream()))) {
+            note_device_launch();
+            return self;
+        }
+    }
+#endif
     return generate_in_place(self, [p](DeviceRng& rng) {
         return rng.uniform() < p ? 1.0 : 0.0;
     });
@@ -373,6 +482,19 @@ Tensor& bernoulli_float_kernel(Tensor& self, double p, std::optional<Generator>)
 Tensor& bernoulli_tensor_kernel(Tensor& self, const Tensor& p, std::optional<Generator>) {
     const int index = self.device().is_privateuse1()
         ? static_cast<int>(self.device().index()) : current_device();
+#if !defined(TP_GCU_SIMULATION)
+    if (vendor::direct_launches_enabled() && vendor::supported(self) && vendor::supported(p) &&
+        self.is_contiguous() && self.sizes().vec() == p.sizes().vec()) {
+        if (self.numel() == 0) return self;
+        Tensor p_c = vendor::ensure_dense(p);
+        vendor::TensorView self_v(self), p_v(p_c);
+        auto gen = make_vendor_gen(index, static_cast<uint64_t>(self.numel()));
+        if (vendor::ok(topsatenBernoulli(self_v, p_v, gen, vendor::stream()))) {
+            note_device_launch();
+            return self;
+        }
+    }
+#endif
     DeviceRng& rng = device_rng(index);
     auto probabilities = values_of(p);
     auto values = values_of(self);
@@ -488,6 +610,19 @@ Tensor poisson_kernel(const Tensor& self, std::optional<Generator> generator) {
 }
 
 Tensor& random_kernel(Tensor& self, std::optional<Generator>) {
+#if !defined(TP_GCU_SIMULATION)
+    if (vendor::direct_launches_enabled() && vendor::supported(self) && self.is_contiguous()) {
+        if (self.numel() == 0) return self;
+        const int idx = self.device().is_privateuse1()
+            ? static_cast<int>(self.device().index()) : current_device();
+        vendor::TensorView self_v(self);
+        auto state = make_philox_state(idx, static_cast<uint64_t>(self.numel()));
+        if (vendor::ok(topsatenRandom(self_v, state, vendor::stream()))) {
+            note_device_launch();
+            return self;
+        }
+    }
+#endif
     uint64_t low = 0;
     const uint64_t span = integer_span(self.dtype(), low);
     const double from = static_cast<double>(low);
@@ -499,6 +634,13 @@ Tensor& random_kernel(Tensor& self, std::optional<Generator>) {
 
 Tensor& random_from_kernel(Tensor& self, int64_t from, std::optional<int64_t> to,
                            std::optional<Generator>) {
+#if !defined(TP_GCU_SIMULATION)
+    if (to.has_value() && *to > from) {
+        const int idx = self.device().is_privateuse1()
+            ? static_cast<int>(self.device().index()) : current_device();
+        if (launch_vendor_randint_into(self, from, *to, idx)) return self;
+    }
+#endif
     const double start = static_cast<double>(from);
     const double width = to ? static_cast<double>(*to - from) : 1.0;
     return generate_in_place(self, [start, width](DeviceRng& rng) {

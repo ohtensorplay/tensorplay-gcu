@@ -26,8 +26,9 @@ constexpr double kTwoPi = 6.283185307179586476925286766559;
 
 void DeviceRng::manual_seed(uint64_t seed) {
     initial_seed_ = seed;
+    philox_offset_ = 0;
     uint64_t mixer = seed;
-    for (int i = 0; i < kStateWords; ++i) state_[i] = splitmix64(mixer);
+    for (int i = 0; i < 4; ++i) state_[i] = splitmix64(mixer);
     // A zero state is a fixed point of the transition; keep it out of reach.
     if ((state_[0] | state_[1] | state_[2] | state_[3]) == 0) state_[0] = 1;
     has_spare_ = false;
@@ -52,6 +53,14 @@ uint64_t DeviceRng::next_u64() {
     return result;
 }
 
+std::pair<uint64_t, uint64_t> DeviceRng::philox_engine_inputs(uint64_t increment) {
+    const uint64_t rounded = ((increment + 3ULL) / 4ULL) * 4ULL;
+    const uint64_t step = rounded > 0 ? rounded : 4ULL;
+    const uint64_t offset = philox_offset_;
+    philox_offset_ += step;
+    return {initial_seed_, offset};
+}
+
 double DeviceRng::uniform() {
     // 53 significant bits keep the result strictly below one.
     return static_cast<double>(next_u64() >> 11) * 0x1.0p-53;
@@ -72,11 +81,15 @@ double DeviceRng::normal() {
 }
 
 void DeviceRng::get_state(uint64_t out[kStateWords]) const {
-    for (int i = 0; i < kStateWords; ++i) out[i] = state_[i];
+    for (int i = 0; i < 4; ++i) out[i] = state_[i];
+    out[4] = initial_seed_;
+    out[5] = philox_offset_;
 }
 
 void DeviceRng::set_state(const uint64_t in[kStateWords]) {
-    for (int i = 0; i < kStateWords; ++i) state_[i] = in[i];
+    for (int i = 0; i < 4; ++i) state_[i] = in[i];
+    initial_seed_ = in[4];
+    philox_offset_ = in[5];
     has_spare_ = false;
     spare_ = 0.0;
 }

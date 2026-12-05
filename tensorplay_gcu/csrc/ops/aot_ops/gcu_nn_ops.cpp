@@ -315,10 +315,61 @@ Tensor nll_loss_backward_kernel(const Tensor& grad_output, const Tensor& self,
         std::optional<Tensor> w_c;
         if (weight.has_value() && weight->defined()) w_c = ensure_dense(*weight);
         Tensor gi = make_like_device(s_c, s_c.sizes().vec(), s_c.dtype());
-        TensorView gi_v(gi), go_v(go_c), s_v(s_c), t_v(t_c), w_v(w_c), tw_v(tw_c);
-        if (ok(topsatenNllLossBackward(gi_v, go_v, s_v, t_v, w_v, reduction,
-                                       ignore_index, tw_v, vendor::stream()))) {
-            return gi;
+        if (!is_gcu300()) {
+            TensorView gi_v(gi), go_v(go_c), s_v(s_c), t_v(t_c), w_v(w_c), tw_v(tw_c);
+            if (ok(topsatenNllLossBackward(gi_v, go_v, s_v, t_v, w_v, reduction,
+                                           ignore_index, tw_v, vendor::stream()))) {
+                return gi;
+            }
+        } else if (s_c.dim() == 2 && t_c.dim() == 1 && !w_c.has_value()) {
+            // Device-side scatter path for GCU300 where the vendor backward kernel
+            // targets GCU400: gi[i, target[i]] = -scale[i] for target[i] != ignore_index.
+            const int64_t N = s_c.sizes()[0];
+            Tensor zeros_gi = make_like_device(s_c, s_c.sizes().vec(), s_c.dtype());
+            launch_fill(zeros_gi, 0.0);
+            TensorView z_v(zeros_gi);
+            Tensor valid = make_like_device(t_c, {N}, ScalarType::Bool);
+            TensorView valid_v(valid), t_v(t_c);
+            Tensor zero_i32 = make_like_device(t_c, {1}, ScalarType::Int32);
+            launch_fill(zero_i32, 0.0);
+            TensorView zi_v(zero_i32);
+            Tensor safe_idx = make_like_device(t_c, {N}, ScalarType::Int32);
+            TensorView si_v(safe_idx);
+
+            bool prep_ok =
+                ok(topsatenNe(valid_v, t_v,
+                              scalar_of(static_cast<double>(ignore_index), ScalarType::Int32),
+                              vendor::stream())) &&
+                ok(topsatenWhere(si_v, valid_v, t_v, zi_v, vendor::stream()));
+
+            Tensor neg_go = make_like_device(s_c, go_c.sizes().vec(), s_c.dtype());
+            TensorView ngo_v(neg_go), go_v(go_c);
+            prep_ok = prep_ok && ok(topsatenNeg(ngo_v, go_v, vendor::stream()));
+
+            Tensor row_val = neg_go;
+            if (prep_ok && reduction == 1) {
+                Tensor scaled = make_like_device(s_c, go_c.sizes().vec(), s_c.dtype());
+                TensorView sc_v(scaled), tw_v(tw_c);
+                prep_ok = ok(topsatenDiv(sc_v, ngo_v, tw_v, vendor::stream()));
+                row_val = scaled;
+            }
+            if (prep_ok) {
+                Tensor zero_f = make_like_device(s_c, {1}, s_c.dtype());
+                launch_fill(zero_f, 0.0);
+                TensorView zf_v(zero_f);
+                Tensor src_1d = make_like_device(s_c, {N}, s_c.dtype());
+                TensorView s1d_v(src_1d), rv_v(row_val);
+                prep_ok = ok(topsatenWhere(s1d_v, valid_v, rv_v, zf_v, vendor::stream()));
+                if (prep_ok) {
+                    Tensor idx_2d = safe_idx.reshape({N, 1});
+                    Tensor src_2d = src_1d.reshape({N, 1});
+                    TensorView gi_v(gi), idx2_v(idx_2d), src2_v(src_2d);
+                    if (ok(topsatenScatter(gi_v, z_v, idx2_v, src2_v, 1,
+                                           TOPSATEN_SCATTER_COMP_UPDATE, vendor::stream()))) {
+                        return gi;
+                    }
+                }
+            }
         }
     }
 #endif
@@ -350,6 +401,78 @@ std::tuple<Tensor, Tensor> nll_loss2d_forward_kernel(
 #endif
     return cpu_fallback::kernel<"nll_loss2d_forward", sig::nll_loss2d_forward>(
         self, target, weight, reduction, ignore_index);
+}
+
+Tensor nll_loss2d_backward_kernel(const Tensor& grad_output, const Tensor& self,
+                                  const Tensor& target, const std::optional<Tensor>& weight,
+                                  int64_t reduction, int64_t ignore_index,
+                                  const Tensor& total_weight) {
+    return cpu_fallback::kernel<"nll_loss2d_backward", sig::nll_loss2d_backward>(
+        grad_output, self, target, weight, reduction, ignore_index, total_weight);
+}
+
+template <typename Sig>
+struct NllLossAdapter;
+
+template <>
+struct NllLossAdapter<Tensor(const Tensor&, const Tensor&, const std::optional<Tensor>&, int64_t, int64_t)> {
+    static Tensor call1d(const Tensor& self, const Tensor& target,
+                         const std::optional<Tensor>& weight, int64_t reduction,
+                         int64_t ignore_index) {
+        return std::get<0>(nll_loss_forward_kernel(self, target, weight, reduction, ignore_index));
+    }
+    static Tensor call2d(const Tensor& self, const Tensor& target,
+                         const std::optional<Tensor>& weight, int64_t reduction,
+                         int64_t ignore_index) {
+        return std::get<0>(nll_loss2d_forward_kernel(self, target, weight, reduction, ignore_index));
+    }
+};
+
+template <>
+struct NllLossAdapter<std::tuple<Tensor, Tensor>(const Tensor&, const Tensor&, const std::optional<Tensor>&, int64_t, int64_t)> {
+    static std::tuple<Tensor, Tensor> call1d(const Tensor& self, const Tensor& target,
+                                             const std::optional<Tensor>& weight, int64_t reduction,
+                                             int64_t ignore_index) {
+        return nll_loss_forward_kernel(self, target, weight, reduction, ignore_index);
+    }
+    static std::tuple<Tensor, Tensor> call2d(const Tensor& self, const Tensor& target,
+                                             const std::optional<Tensor>& weight, int64_t reduction,
+                                             int64_t ignore_index) {
+        return nll_loss2d_forward_kernel(self, target, weight, reduction, ignore_index);
+    }
+};
+
+Tensor cross_entropy_loss_kernel(const Tensor& self, const Tensor& target,
+                                 const std::optional<Tensor>& weight, int64_t reduction,
+                                 int64_t ignore_index, double label_smoothing) {
+#if !defined(TP_GCU_SIMULATION)
+    if (direct_launches_enabled() && supported(self) && supported(target)) {
+        Tensor s_c = ensure_dense(self);
+        const bool is_class_indices =
+            target.dtype() == ScalarType::Int64 || target.dtype() == ScalarType::Int32;
+        Tensor t_c = (is_class_indices && is_gcu300())
+            ? to_int32_index(target) : ensure_dense(target);
+        std::optional<Tensor> w_c;
+        if (weight.has_value() && weight->defined()) w_c = ensure_dense(*weight);
+        std::vector<int64_t> out_sizes;
+        if (reduction == 0) {
+            if (is_class_indices) {
+                out_sizes = t_c.sizes().vec();
+            } else if (s_c.dim() >= 2) {
+                out_sizes.push_back(s_c.sizes()[0]);
+                for (int64_t d = 2; d < s_c.dim(); ++d) out_sizes.push_back(s_c.sizes()[d]);
+            }
+        }
+        Tensor out = make_like_device(s_c, out_sizes, s_c.dtype());
+        TensorView out_v(out), s_v(s_c), t_v(t_c), w_v(w_c);
+        if (ok(topsatenCrossEntropyLoss(out_v, s_v, t_v, w_v, reduction, ignore_index,
+                                        label_smoothing, vendor::stream()))) {
+            return out;
+        }
+    }
+#endif
+    return cpu_fallback::kernel<"cross_entropy_loss", sig::cross_entropy_loss>(
+        self, target, weight, reduction, ignore_index, label_smoothing);
 }
 
 Tensor smooth_l1_loss_kernel(const Tensor& self, const Tensor& target,
@@ -454,12 +577,20 @@ TENSORPLAY_LIBRARY_IMPL(PrivateUse1, GcuNnKernels) {
     m.impl("mse_loss", static_cast<sig::mse_loss*>(&mse_loss_kernel));
     m.impl("mse_loss_backward",
            static_cast<sig::mse_loss_backward*>(&mse_loss_backward_kernel));
+    m.impl("nll_loss",
+           static_cast<sig::nll_loss*>(&NllLossAdapter<sig::nll_loss>::call1d));
     m.impl("nll_loss_forward",
            static_cast<sig::nll_loss_forward*>(&nll_loss_forward_kernel));
     m.impl("nll_loss_backward",
            static_cast<sig::nll_loss_backward*>(&nll_loss_backward_kernel));
+    m.impl("nll_loss2d",
+           static_cast<sig::nll_loss2d*>(&NllLossAdapter<sig::nll_loss2d>::call2d));
     m.impl("nll_loss2d_forward",
            static_cast<sig::nll_loss2d_forward*>(&nll_loss2d_forward_kernel));
+    m.impl("nll_loss2d_backward",
+           static_cast<sig::nll_loss2d_backward*>(&nll_loss2d_backward_kernel));
+    m.impl("cross_entropy_loss",
+           static_cast<sig::cross_entropy_loss*>(&cross_entropy_loss_kernel));
     m.impl("smooth_l1_loss", static_cast<sig::smooth_l1_loss*>(&smooth_l1_loss_kernel));
     m.impl("huber_loss", static_cast<sig::huber_loss*>(&huber_loss_kernel));
     m.impl("binary_cross_entropy",

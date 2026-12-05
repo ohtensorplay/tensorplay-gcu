@@ -143,18 +143,37 @@ std::optional<Tensor> vendor_where(const Tensor& condition, const Tensor& self,
                                    const Tensor& other) {
     if (!direct_launches_enabled()) return std::nullopt;
     if (!supported(condition) || !supported(self) || !supported(other)) return std::nullopt;
-    if (!condition.is_contiguous() || !self.is_contiguous() || !other.is_contiguous()) {
-        return std::nullopt;
+    Tensor cond_c = ensure_dense(condition);
+    Tensor self_c = ensure_dense(self);
+    Tensor other_c = ensure_dense(other);
+    DType out_dt = self_c.dtype();
+    if (other_c.dtype() != out_dt) {
+        if (other_c.dtype() == ScalarType::Float64 || out_dt == ScalarType::Float64) {
+            out_dt = ScalarType::Float64;
+        } else if (other_c.dtype() == ScalarType::Float32 || out_dt == ScalarType::Float32) {
+            out_dt = ScalarType::Float32;
+        } else if (other_c.dtype() == ScalarType::BFloat16 || out_dt == ScalarType::BFloat16) {
+            out_dt = (other_c.dtype() == ScalarType::Float16 || out_dt == ScalarType::Float16)
+                         ? ScalarType::Float32 : ScalarType::BFloat16;
+        } else if (other_c.dtype() == ScalarType::Float16 || out_dt == ScalarType::Float16) {
+            out_dt = ScalarType::Float16;
+        }
     }
-    std::vector<int64_t> sizes = self.sizes().vec();
-    if (sizes.empty()) sizes = other.sizes().vec();
-    Tensor out = make_like(self, sizes, self.dtype());
-    std::vector<int64_t> c_sizes, c_strides, a_sizes, a_strides, b_sizes, b_strides;
-    std::vector<int64_t> o_sizes, o_strides;
-    topsatenTensor cond = view_of(condition, c_sizes, c_strides);
-    topsatenTensor lhs = view_of(self, a_sizes, a_strides);
-    topsatenTensor rhs = view_of(other, b_sizes, b_strides);
-    topsatenTensor target = view_of(out, o_sizes, o_strides);
+    if (self_c.dtype() != out_dt) {
+        Tensor cast = make_like(self_c, self_c.sizes().vec(), out_dt);
+        launch_cast(self_c, cast);
+        self_c = cast;
+    }
+    if (other_c.dtype() != out_dt) {
+        Tensor cast = make_like(other_c, other_c.sizes().vec(), out_dt);
+        launch_cast(other_c, cast);
+        other_c = cast;
+    }
+    std::vector<int64_t> sizes = broadcast_sizes(
+        broadcast_sizes(cond_c.sizes().vec(), self_c.sizes().vec()),
+        other_c.sizes().vec());
+    Tensor out = make_like(self_c, sizes, out_dt);
+    TensorView target(out), cond(cond_c), lhs(self_c), rhs(other_c);
     if (!ok(topsatenWhere(target, cond, lhs, rhs, vendor::stream()))) return std::nullopt;
     return out;
 }
@@ -555,11 +574,9 @@ std::optional<Tensor> vendor_dropout(const Tensor& self, double p, bool train) {
         ? static_cast<int>(self.device().index()) : current_device();
     DeviceRng& rng = device_rng(index);
     topsatenGenerator_t generator;
-    // A fresh seed already makes each draw distinct; the offset advances the
-    // stream within a seed and must stay in the small, sequential range the
-    // generator's fast path expects.
-    generator.seed = rng.next_u64();
-    generator.offset = 0;
+    auto [seed, offset] = rng.philox_engine_inputs(static_cast<uint64_t>(self.numel()));
+    generator.seed = seed;
+    generator.offset = offset;
     Tensor out = make_like(self, self.sizes().vec(), self.dtype());
     std::vector<int64_t> a_sizes, a_strides, o_sizes, o_strides;
     topsatenTensor source = view_of(self, a_sizes, a_strides);
@@ -579,11 +596,9 @@ std::optional<std::tuple<Tensor, Tensor>> vendor_native_dropout(const Tensor& se
         ? static_cast<int>(self.device().index()) : current_device();
     DeviceRng& rng = device_rng(index);
     topsatenGenerator_t generator;
-    // A fresh seed already makes each draw distinct; the offset advances the
-    // stream within a seed and must stay in the small, sequential range the
-    // generator's fast path expects.
-    generator.seed = rng.next_u64();
-    generator.offset = 0;
+    auto [seed, offset] = rng.philox_engine_inputs(static_cast<uint64_t>(self.numel()));
+    generator.seed = seed;
+    generator.offset = offset;
     Tensor out = make_like(self, self.sizes().vec(), self.dtype());
     Tensor mask = make_like(self, self.sizes().vec(), ScalarType::Bool);
     std::vector<int64_t> a_sizes, a_strides, o_sizes, o_strides, m_sizes, m_strides;

@@ -13,22 +13,30 @@ def test_device_count(device_count):
     assert tp.gcu.is_initialized()
 
 
+def _other_device() -> int:
+    if tp.gcu.device_count() < 2:
+        pytest.skip("device switching needs at least two devices")
+    return (tp.gcu.current_device() + 1) % tp.gcu.device_count()
+
+
 def test_placement_and_current_device():
-    with tp.gcu.device(1):
-        assert tp.gcu.current_device() == 1
+    index = _other_device()
+    with tp.gcu.device(index):
+        assert tp.gcu.current_device() == index
         tensor = tp.ones(4)
         assert tensor.device.type == "gcu"
-        assert tensor.device.index == 1
-        explicit = tp.ones(4, device="gcu:1")
-        assert explicit.device.index == 1
+        assert tensor.device.index == index
+        explicit = tp.ones(4, device=f"gcu:{index}")
+        assert explicit.device.index == index
     assert tp.gcu.current_device() == 0
 
 
 def test_set_device_roundtrip():
     previous = tp.gcu.current_device()
+    index = _other_device()
     try:
-        tp.gcu.set_device(2)
-        assert tp.gcu.current_device() == 2
+        tp.gcu.set_device(index)
+        assert tp.gcu.current_device() == index
     finally:
         tp.gcu.set_device(previous)
 
@@ -47,7 +55,8 @@ def test_memory_stats():
 
 def test_synchronize():
     tp.gcu.synchronize()
-    tp.gcu.synchronize(1)
+    if tp.gcu.device_count() >= 2:
+        tp.gcu.synchronize(_other_device())
 
 
 def test_bf16_flag():

@@ -23,7 +23,12 @@ using namespace topsaten;
 // setup that the staged kernels do not depend on.
 bool direct_launches_enabled() {
     const char* value = std::getenv("TP_GCU_USE_TOPSATEN");
-    return value != nullptr && value[0] == '1';
+    if (value == nullptr || value[0] != '1') return false;
+    static const bool initialized = []() {
+        topsatenInit();
+        return true;
+    }();
+    return initialized;
 }
 
 bool supported(const Tensor& tensor) {

@@ -117,7 +117,32 @@ bool vendor_launch_unary(const Tensor& input, Tensor& output, UnaryOp op, double
         case UnaryOp::Rsqrt: status = topsatenRsqrt(target, source); break;
         case UnaryOp::Sin: status = topsatenSin(target, source); break;
         case UnaryOp::Cos: status = topsatenCos(target, source); break;
+        case UnaryOp::Tan: status = topsatenTan(target, source); break;
         case UnaryOp::Tanh: status = topsatenTanh(target, source); break;
+        case UnaryOp::Asin: status = topsatenAsin(target, source); break;
+        case UnaryOp::Acos: status = topsatenAcos(target, source); break;
+        case UnaryOp::Atan: status = topsatenAtan(target, source); break;
+        case UnaryOp::Sinh: status = topsatenSinh(target, source); break;
+        case UnaryOp::Cosh: status = topsatenCosh(target, source); break;
+        case UnaryOp::Log1p: status = topsatenLog1p(target, source); break;
+        case UnaryOp::Expm1: status = topsatenExpm1(target, source); break;
+        case UnaryOp::Log2: status = topsatenLog2(target, source); break;
+        case UnaryOp::Log10: status = topsatenLog10(target, source); break;
+        case UnaryOp::Trunc: status = topsatenTrunc(target, source); break;
+        case UnaryOp::Mish: status = topsatenMish(target, source); break;
+        case UnaryOp::Hardswish: status = topsatenHardswish(target, source); break;
+        case UnaryOp::Hardsigmoid: status = topsatenHardsigmoid(target, source); break;
+        case UnaryOp::Selu: status = topsatenSelu(target, source); break;
+        case UnaryOp::LogSigmoid: status = topsatenLogSigmoid(target, source); break;
+        case UnaryOp::LeakyRelu:
+            status = topsatenLeakyRelu(target, source, scalar_of(scalar, output.dtype()));
+            break;
+        case UnaryOp::Elu: {
+            const topsatenScalar_t one = scalar_of(1.0, output.dtype());
+            status = topsatenElu(target, source, scalar_of(scalar, output.dtype()),
+                                 one, one);
+            break;
+        }
         case UnaryOp::Relu:
             status = topsatenRelu(target, source, static_cast<topsStream_t>(nullptr));
             break;
@@ -128,7 +153,6 @@ bool vendor_launch_unary(const Tensor& input, Tensor& output, UnaryOp op, double
             break;
         default: return false;
     }
-    (void)scalar;
     return ok(status);
 }
 

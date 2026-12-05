@@ -127,19 +127,44 @@ double apply_unary(UnaryOp op, double value, double scalar) {
         case UnaryOp::Rsqrt: return 1.0 / std::sqrt(value);
         case UnaryOp::Sin: return std::sin(value);
         case UnaryOp::Cos: return std::cos(value);
+        case UnaryOp::Tan: return std::tan(value);
         case UnaryOp::Tanh: return std::tanh(value);
+        case UnaryOp::Asin: return std::asin(value);
+        case UnaryOp::Acos: return std::acos(value);
+        case UnaryOp::Atan: return std::atan(value);
+        case UnaryOp::Sinh: return std::sinh(value);
+        case UnaryOp::Cosh: return std::cosh(value);
         case UnaryOp::Relu: return std::max(0.0, value);
         case UnaryOp::Sigmoid: return 1.0 / (1.0 + std::exp(-value));
         case UnaryOp::Gelu: return 0.5 * value * (1.0 + std::tanh(
             0.7978845608028654 * (value + 0.044715 * value * value * value)));
         case UnaryOp::Silu: return value / (1.0 + std::exp(-value));
         case UnaryOp::Softplus: return std::log1p(std::exp(value));
+        case UnaryOp::Mish: return value * std::tanh(std::log1p(std::exp(value)));
+        case UnaryOp::Hardswish:
+            return value * std::min(std::max(value + 3.0, 0.0), 6.0) / 6.0;
+        case UnaryOp::Hardsigmoid:
+            return std::min(std::max(value + 3.0, 0.0), 6.0) / 6.0;
+        case UnaryOp::Selu:
+            return value > 0.0
+                ? 1.0507009873554805 * value
+                : 1.0507009873554805 * 1.6732632423543772 * (std::exp(value) - 1.0);
+        case UnaryOp::LogSigmoid: return -std::log1p(std::exp(-value));
+        case UnaryOp::LeakyRelu: return value >= 0.0 ? value : scalar * value;
+        case UnaryOp::Elu: return value > 0.0 ? value : scalar * (std::exp(value) - 1.0);
+        case UnaryOp::Hardtanh:
+            return std::min(std::max(value, -1.0), 1.0);
         case UnaryOp::Reciprocal: return 1.0 / value;
         case UnaryOp::Ceil: return std::ceil(value);
         case UnaryOp::Floor: return std::floor(value);
         case UnaryOp::Round: return std::round(value);
+        case UnaryOp::Trunc: return std::trunc(value);
         case UnaryOp::Sign: return value > 0 ? 1.0 : (value < 0 ? -1.0 : 0.0);
         case UnaryOp::Erf: return std::erf(value);
+        case UnaryOp::Log1p: return std::log1p(value);
+        case UnaryOp::Expm1: return std::expm1(value);
+        case UnaryOp::Log2: return std::log2(value);
+        case UnaryOp::Log10: return std::log10(value);
     }
     return value;
 }

@@ -14,8 +14,10 @@ namespace gcu {
 
 // Operator families shared by the native kernels and the vendor adapter.
 enum class UnaryOp : int {
-    Abs, Neg, Exp, Log, Sqrt, Rsqrt, Sin, Cos, Tanh, Relu, Sigmoid, Gelu,
-    Silu, Softplus, Reciprocal, Ceil, Floor, Round, Sign, Erf
+    Abs, Neg, Exp, Log, Sqrt, Rsqrt, Sin, Cos, Tan, Tanh, Asin, Acos, Atan,
+    Sinh, Cosh, Relu, Sigmoid, Gelu, Silu, Softplus, Mish, Hardswish,
+    Hardsigmoid, Selu, LogSigmoid, LeakyRelu, Elu, Hardtanh, Reciprocal, Ceil,
+    Floor, Round, Trunc, Sign, Erf, Log1p, Expm1, Log2, Log10
 };
 
 enum class BinaryOp : int {

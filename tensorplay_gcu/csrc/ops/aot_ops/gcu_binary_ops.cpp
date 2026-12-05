@@ -95,6 +95,25 @@ Tensor round_kernel(const Tensor& self) { return unary(self, UnaryOp::Round); }
 Tensor sign_kernel(const Tensor& self) { return unary(self, UnaryOp::Sign); }
 Tensor reciprocal_kernel(const Tensor& self) { return unary(self, UnaryOp::Reciprocal); }
 Tensor silu_kernel(const Tensor& self) { return unary(self, UnaryOp::Silu); }
+Tensor tan_kernel(const Tensor& self) { return unary(self, UnaryOp::Tan); }
+Tensor asin_kernel(const Tensor& self) { return unary(self, UnaryOp::Asin); }
+Tensor acos_kernel(const Tensor& self) { return unary(self, UnaryOp::Acos); }
+Tensor atan_kernel(const Tensor& self) { return unary(self, UnaryOp::Atan); }
+Tensor sinh_kernel(const Tensor& self) { return unary(self, UnaryOp::Sinh); }
+Tensor cosh_kernel(const Tensor& self) { return unary(self, UnaryOp::Cosh); }
+Tensor log1p_kernel(const Tensor& self) { return unary(self, UnaryOp::Log1p); }
+Tensor expm1_kernel(const Tensor& self) { return unary(self, UnaryOp::Expm1); }
+Tensor log2_kernel(const Tensor& self) { return unary(self, UnaryOp::Log2); }
+Tensor log10_kernel(const Tensor& self) { return unary(self, UnaryOp::Log10); }
+Tensor trunc_kernel(const Tensor& self) { return unary(self, UnaryOp::Trunc); }
+Tensor mish_kernel(const Tensor& self) { return unary(self, UnaryOp::Mish); }
+Tensor hardswish_kernel(const Tensor& self) { return unary(self, UnaryOp::Hardswish); }
+Tensor hardsigmoid_kernel(const Tensor& self) { return unary(self, UnaryOp::Hardsigmoid); }
+Tensor selu_kernel(const Tensor& self) { return unary(self, UnaryOp::Selu); }
+Tensor log_sigmoid_kernel(const Tensor& self) { return unary(self, UnaryOp::LogSigmoid); }
+Tensor leaky_relu_kernel(const Tensor& self, const Scalar& negative_slope) {
+    return unary(self, UnaryOp::LeakyRelu, negative_slope.toDouble());
+}
 Tensor softplus_kernel(const Tensor& self, const Scalar&, const Scalar&) {
     return unary(self, UnaryOp::Softplus);
 }
@@ -112,6 +131,15 @@ Tensor affine_kernel(const Tensor& self, double scale, double bias) {
     Tensor result = make_result(self, dtype);
     launch_affine(self, result, scale, bias);
     return result;
+}
+
+Tensor elu_kernel(const Tensor& self, const Scalar& alpha, const Scalar& scale,
+                  const Scalar& input_scale) {
+    Tensor input = input_scale.toDouble() == 1.0
+        ? self
+        : affine_kernel(self, input_scale.toDouble(), 0.0);
+    Tensor out = unary(input, UnaryOp::Elu, alpha.toDouble());
+    return scale.toDouble() == 1.0 ? out : affine_kernel(out, scale.toDouble(), 0.0);
 }
 
 Tensor add_scalar_kernel(const Tensor& self, const Scalar& other, const Scalar& alpha) {
@@ -196,6 +224,24 @@ TENSORPLAY_LIBRARY_IMPL(PrivateUse1, GcuElementwiseKernels) {
     m.impl("sign", static_cast<sig::sign*>(&sign_kernel));
     m.impl("reciprocal", static_cast<sig::reciprocal*>(&reciprocal_kernel));
     m.impl("silu", static_cast<sig::silu*>(&silu_kernel));
+    m.impl("tan", static_cast<sig::tan*>(&tan_kernel));
+    m.impl("asin", static_cast<sig::asin*>(&asin_kernel));
+    m.impl("acos", static_cast<sig::acos*>(&acos_kernel));
+    m.impl("atan", static_cast<sig::atan*>(&atan_kernel));
+    m.impl("sinh", static_cast<sig::sinh*>(&sinh_kernel));
+    m.impl("cosh", static_cast<sig::cosh*>(&cosh_kernel));
+    m.impl("log1p", static_cast<sig::log1p*>(&log1p_kernel));
+    m.impl("expm1", static_cast<sig::expm1*>(&expm1_kernel));
+    m.impl("log2", static_cast<sig::log2*>(&log2_kernel));
+    m.impl("log10", static_cast<sig::log10*>(&log10_kernel));
+    m.impl("trunc", static_cast<sig::trunc*>(&trunc_kernel));
+    m.impl("mish", static_cast<sig::mish*>(&mish_kernel));
+    m.impl("hardswish", static_cast<sig::hardswish*>(&hardswish_kernel));
+    m.impl("hardsigmoid", static_cast<sig::hardsigmoid*>(&hardsigmoid_kernel));
+    m.impl("selu", static_cast<sig::selu*>(&selu_kernel));
+    m.impl("log_sigmoid", static_cast<sig::log_sigmoid*>(&log_sigmoid_kernel));
+    m.impl("leaky_relu", static_cast<sig::leaky_relu*>(&leaky_relu_kernel));
+    m.impl("elu", static_cast<sig::elu*>(&elu_kernel));
     m.impl("softplus", static_cast<sig::softplus*>(&softplus_kernel));
     m.impl("gelu", static_cast<sig::gelu*>(&gelu_kernel));
     m.impl("add.Tensor", static_cast<sig::add__Tensor*>(&add_kernel));

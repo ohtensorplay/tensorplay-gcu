@@ -85,7 +85,7 @@ Tensor addmm_kernel(const Tensor& self, const Tensor& mat1, const Tensor& mat2,
         TensorView out_v(out), self_v(s), lhs_v(mat1), rhs_v(mat2);
         if (ok(topsatenAddmm(out_v, self_v, lhs_v, rhs_v,
                              scalar_of(beta.toDouble(), out.dtype()),
-                             scalar_of(alpha.toDouble(), out.dtype())))) {
+                             scalar_of(alpha.toDouble(), out.dtype()), vendor::stream()))) {
             return out;
         }
     }
@@ -110,7 +110,7 @@ Tensor addmv_kernel(const Tensor& self, const Tensor& mat, const Tensor& vec,
         TensorView out_v(out), self_v(s), mat_v(m), vec_v(v);
         if (ok(topsatenAddmv(out_v, self_v, mat_v, vec_v,
                              scalar_of(beta.toDouble(), out.dtype()),
-                             scalar_of(alpha.toDouble(), out.dtype())))) {
+                             scalar_of(alpha.toDouble(), out.dtype()), vendor::stream()))) {
             return out;
         }
     }
@@ -129,7 +129,7 @@ Tensor baddbmm_kernel(const Tensor& self, const Tensor& batch1, const Tensor& ba
         TensorView out_v(out), self_v(s), b1_v(batch1), b2_v(batch2);
         if (ok(topsatenBaddbmm(out_v, self_v, b1_v, b2_v,
                                scalar_of(beta.toDouble(), out.dtype()),
-                               scalar_of(alpha.toDouble(), out.dtype())))) {
+                               scalar_of(alpha.toDouble(), out.dtype()), vendor::stream()))) {
             return out;
         }
     }
@@ -150,7 +150,7 @@ Tensor linear_kernel(const Tensor& input, const Tensor& weight,
         std::optional<Tensor> b_c;
         if (bias.has_value() && bias->defined()) b_c = ensure_dense(*bias);
         TensorView out_v(out), in_v(in_c), w_v(w_c), b_v(b_c);
-        if (ok(topsatenLinear(out_v, in_v, w_v, b_v))) return out;
+        if (ok(topsatenLinear(out_v, in_v, w_v, b_v, vendor::stream()))) return out;
     }
 #endif
     Tensor result;

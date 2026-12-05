@@ -66,7 +66,7 @@ Tensor any_kernel(const Tensor& self) {
         Tensor in_c = ensure_dense(self);
         Tensor out = make_like_device(in_c, {}, ScalarType::Bool);
         TensorView out_v(out), in_v(in_c);
-        if (ok(topsatenAny(out_v, in_v))) return out;
+        if (ok(topsatenAny(out_v, in_v, vendor::stream()))) return out;
     }
 #endif
     return cpu_fallback::kernel<"any", sig::any>(self);
@@ -81,7 +81,7 @@ Tensor any_dim_kernel(const Tensor& self, int64_t dim, bool keepdim) {
             Tensor out = make_like_device(in_c, reduced_shape(in_c, {d}, keepdim),
                                           ScalarType::Bool);
             TensorView out_v(out), in_v(in_c);
-            if (ok(topsatenAny(out_v, in_v, d, keepdim))) return out;
+            if (ok(topsatenAny(out_v, in_v, d, keepdim, vendor::stream()))) return out;
         }
     }
 #endif
@@ -94,7 +94,7 @@ Tensor all_kernel(const Tensor& self) {
         Tensor in_c = ensure_dense(self);
         Tensor out = make_like_device(in_c, {}, ScalarType::Bool);
         TensorView out_v(out), in_v(in_c);
-        if (ok(topsatenAll(out_v, in_v))) return out;
+        if (ok(topsatenAll(out_v, in_v, vendor::stream()))) return out;
     }
 #endif
     return cpu_fallback::kernel<"all", sig::all>(self);
@@ -109,7 +109,7 @@ Tensor all_dim_kernel(const Tensor& self, int64_t dim, bool keepdim) {
             Tensor out = make_like_device(in_c, reduced_shape(in_c, {d}, keepdim),
                                           ScalarType::Bool);
             TensorView out_v(out), in_v(in_c);
-            if (ok(topsatenAll(out_v, in_v, d, keepdim))) return out;
+            if (ok(topsatenAll(out_v, in_v, d, keepdim, vendor::stream()))) return out;
         }
     }
 #endif
@@ -122,7 +122,7 @@ Tensor max_all_kernel(const Tensor& self) {
         Tensor in_c = ensure_dense(self);
         Tensor out = make_like_device(in_c, {}, in_c.dtype());
         TensorView out_v(out), in_v(in_c);
-        if (ok(topsatenMax(out_v, in_v))) return out;
+        if (ok(topsatenMax(out_v, in_v, vendor::stream()))) return out;
     }
 #endif
     return cpu_fallback::kernel<"max", sig::max>(self);
@@ -139,7 +139,7 @@ std::tuple<Tensor, Tensor> max_dim_kernel(const Tensor& self, int64_t dim, bool 
             const DType idx_dt = is_gcu300() ? ScalarType::Int32 : ScalarType::Int64;
             Tensor indices = make_like_device(in_c, out_shape, idx_dt);
             TensorView val_v(values), idx_v(indices), in_v(in_c);
-            if (ok(topsatenMax(val_v, idx_v, in_v, static_cast<int32_t>(d), keepdim))) {
+            if (ok(topsatenMax(val_v, idx_v, in_v, static_cast<int32_t>(d), keepdim, vendor::stream()))) {
                 return std::make_tuple(values, is_gcu300() ? to_int64_index(indices) : indices);
             }
         }
@@ -154,7 +154,7 @@ Tensor min_all_kernel(const Tensor& self) {
         Tensor in_c = ensure_dense(self);
         Tensor out = make_like_device(in_c, {}, in_c.dtype());
         TensorView out_v(out), in_v(in_c);
-        if (ok(topsatenMin(out_v, in_v))) return out;
+        if (ok(topsatenMin(out_v, in_v, vendor::stream()))) return out;
     }
 #endif
     return cpu_fallback::kernel<"min", sig::min>(self);
@@ -171,7 +171,7 @@ std::tuple<Tensor, Tensor> min_dim_kernel(const Tensor& self, int64_t dim, bool 
             const DType idx_dt = is_gcu300() ? ScalarType::Int32 : ScalarType::Int64;
             Tensor indices = make_like_device(in_c, out_shape, idx_dt);
             TensorView val_v(values), idx_v(indices), in_v(in_c);
-            if (ok(topsatenMin(val_v, idx_v, in_v, static_cast<int32_t>(d), keepdim))) {
+            if (ok(topsatenMin(val_v, idx_v, in_v, static_cast<int32_t>(d), keepdim, vendor::stream()))) {
                 return std::make_tuple(values, is_gcu300() ? to_int64_index(indices) : indices);
             }
         }
@@ -190,14 +190,14 @@ std::tuple<Tensor, Tensor> aminmax_kernel(const Tensor& self,
             Tensor lo = make_like_device(in_c, {}, in_c.dtype());
             Tensor hi = make_like_device(in_c, {}, in_c.dtype());
             TensorView lo_v(lo), hi_v(hi), in_v(in_c);
-            if (ok(topsatenAminmax(lo_v, hi_v, in_v))) return std::make_tuple(lo, hi);
+            if (ok(topsatenAminmax(lo_v, hi_v, in_v, vendor::stream()))) return std::make_tuple(lo, hi);
         } else {
             auto dims = normalize_dims(in_c, dim);
             const auto out_shape = reduced_shape(in_c, dims, keepdim);
             Tensor lo = make_like_device(in_c, out_shape, in_c.dtype());
             Tensor hi = make_like_device(in_c, out_shape, in_c.dtype());
             TensorView lo_v(lo), hi_v(hi), in_v(in_c);
-            if (ok(topsatenAminmax(lo_v, hi_v, in_v, size_of(dims), keepdim))) {
+            if (ok(topsatenAminmax(lo_v, hi_v, in_v, size_of(dims), keepdim, vendor::stream()))) {
                 return std::make_tuple(lo, hi);
             }
         }
@@ -218,7 +218,7 @@ Tensor var_correction_kernel(const Tensor& self,
         TensorView out_v(out), in_v(in_c);
         const double corr = correction.has_value() ? correction->toDouble() : 1.0;
         if (ok(topsatenVar(out_v, in_v, size_of(dims),
-                           scalar_of(corr, ScalarType::Float32), keepdim))) {
+                           scalar_of(corr, ScalarType::Float32), keepdim, vendor::stream()))) {
             return out;
         }
     }
@@ -248,7 +248,7 @@ Tensor std_correction_kernel(const Tensor& self,
         TensorView out_v(out), in_v(in_c);
         const double corr = correction.has_value() ? correction->toDouble() : 1.0;
         if (ok(topsatenStd(out_v, in_v, size_of(dims),
-                           scalar_of(corr, ScalarType::Float32), keepdim))) {
+                           scalar_of(corr, ScalarType::Float32), keepdim, vendor::stream()))) {
             return out;
         }
     }
@@ -282,7 +282,7 @@ std::tuple<Tensor, Tensor> var_mean_correction_kernel(
             static_cast<topsatenTensor&>(v_v),
             static_cast<topsatenTensor&>(m_v));
         if (ok(topsatenVarMean(outs, in_v, size_of(dims),
-                               scalar_of(corr, ScalarType::Float32), keepdim))) {
+                               scalar_of(corr, ScalarType::Float32), keepdim, vendor::stream()))) {
             return std::make_tuple(v, m);
         }
     }
@@ -304,7 +304,7 @@ std::tuple<Tensor, Tensor> std_mean_correction_kernel(
         TensorView s_v(s), m_v(m), in_v(in_c);
         const double corr = correction.has_value() ? correction->toDouble() : 1.0;
         if (ok(topsatenStdMean(s_v, m_v, in_v, size_of(dims),
-                               scalar_of(corr, ScalarType::Float32), keepdim))) {
+                               scalar_of(corr, ScalarType::Float32), keepdim, vendor::stream()))) {
             return std::make_tuple(s, m);
         }
     }
@@ -321,7 +321,7 @@ Tensor nansum_kernel(const Tensor& self, const std::vector<int64_t>& dim, bool k
         const auto out_shape = reduced_shape(in_c, dims, keepdim);
         Tensor out = make_like_device(in_c, out_shape, in_c.dtype());
         TensorView out_v(out), in_v(in_c);
-        if (ok(topsatenNansum(out_v, in_v, size_of(dims), keepdim, dtype_of(out)))) {
+        if (ok(topsatenNansum(out_v, in_v, size_of(dims), keepdim, dtype_of(out), vendor::stream()))) {
             return out;
         }
     }
@@ -335,7 +335,7 @@ Tensor median_kernel(const Tensor& self) {
         Tensor in_c = ensure_dense(self);
         Tensor out = make_like_device(in_c, {}, in_c.dtype());
         TensorView out_v(out), in_v(in_c);
-        if (ok(topsatenMedian(out_v, in_v))) return out;
+        if (ok(topsatenMedian(out_v, in_v, vendor::stream()))) return out;
     }
 #endif
     return cpu_fallback::kernel<"median", sig::median>(self);
@@ -355,7 +355,7 @@ std::tuple<Tensor, Tensor> median_dim_kernel(const Tensor& self, int64_t dim, bo
             auto outs = std::forward_as_tuple(
                 static_cast<topsatenTensor&>(val_v),
                 static_cast<topsatenTensor&>(idx_v));
-            if (ok(topsatenMedian(outs, in_v, d, keepdim))) {
+            if (ok(topsatenMedian(outs, in_v, d, keepdim, vendor::stream()))) {
                 return std::make_tuple(values, is_gcu300() ? to_int64_index(indices) : indices);
             }
         }
@@ -370,7 +370,7 @@ Tensor nanmedian_kernel(const Tensor& self) {
         Tensor in_c = ensure_dense(self);
         Tensor out = make_like_device(in_c, {}, in_c.dtype());
         TensorView out_v(out), in_v(in_c);
-        if (ok(topsatenNanmedian(out_v, in_v))) return out;
+        if (ok(topsatenNanmedian(out_v, in_v, vendor::stream()))) return out;
     }
 #endif
     return cpu_fallback::kernel<"nanmedian", sig::nanmedian>(self);
@@ -391,7 +391,7 @@ std::tuple<Tensor, Tensor> nanmedian_dim_kernel(const Tensor& self, int64_t dim,
             auto outs = std::forward_as_tuple(
                 static_cast<topsatenTensor&>(val_v),
                 static_cast<topsatenTensor&>(idx_v));
-            if (ok(topsatenNanmedian(outs, in_v, d, keepdim))) {
+            if (ok(topsatenNanmedian(outs, in_v, d, keepdim, vendor::stream()))) {
                 return std::make_tuple(values, is_gcu300() ? to_int64_index(indices) : indices);
             }
         }
@@ -415,7 +415,7 @@ std::tuple<Tensor, Tensor> kthvalue_kernel(const Tensor& self, int64_t k, int64_
             auto outs = std::forward_as_tuple(
                 static_cast<topsatenTensor&>(val_v),
                 static_cast<topsatenTensor&>(idx_v));
-            if (ok(topsatenKthvalue(outs, in_v, k, d, keepdim))) {
+            if (ok(topsatenKthvalue(outs, in_v, k, d, keepdim, vendor::stream()))) {
                 return std::make_tuple(values, is_gcu300() ? to_int64_index(indices) : indices);
             }
         }
@@ -433,7 +433,7 @@ Tensor count_nonzero_kernel(const Tensor& self, const std::vector<int64_t>& dim)
         const DType out_dt = is_gcu300() ? ScalarType::Int32 : ScalarType::Int64;
         Tensor out = make_like_device(in_c, out_shape, out_dt);
         TensorView out_v(out), in_v(in_c);
-        if (ok(topsatenCountNonzero(out_v, in_v, size_of(dims)))) {
+        if (ok(topsatenCountNonzero(out_v, in_v, size_of(dims), vendor::stream()))) {
             return is_gcu300() ? to_int64_index(out) : out;
         }
     }
@@ -452,7 +452,7 @@ bool equal_kernel(const Tensor& self, const Tensor& other) {
         Tensor b_c = ensure_dense(other);
         TensorView a_v(a_c), b_v(b_c);
         bool eq = false;
-        if (ok(topsatenEqual(eq, a_v, b_v))) return eq;
+        if (ok(topsatenEqual(eq, a_v, b_v, vendor::stream()))) return eq;
     }
 #endif
     return cpu_fallback::kernel<"equal", sig::equal>(self, other);
@@ -464,7 +464,7 @@ Tensor trace_kernel(const Tensor& self) {
         Tensor in_c = ensure_dense(self);
         Tensor out = make_like_device(in_c, {}, in_c.dtype());
         TensorView out_v(out), in_v(in_c);
-        if (ok(topsatenTrace(out_v, in_v))) return out;
+        if (ok(topsatenTrace(out_v, in_v, vendor::stream()))) return out;
     }
 #endif
     return cpu_fallback::kernel<"trace", sig::trace>(self);
@@ -483,7 +483,7 @@ Tensor linalg_vector_norm_kernel(const Tensor& self, const Scalar& ord,
         TensorView out_v(out), in_v(in_c);
         if (ok(topsatenLinalgVectorNorm(out_v, in_v,
                                         scalar_of(ord.toDouble(), ScalarType::Float32),
-                                        size_of(dims), keepdim, dtype_of(out_dt)))) {
+                                        size_of(dims), keepdim, dtype_of(out_dt), vendor::stream()))) {
             return out;
         }
     }
@@ -500,7 +500,7 @@ Tensor linalg_cross_kernel(const Tensor& self, const Tensor& other, int64_t dim)
         const auto shape = broadcast_sizes(a_c.sizes().vec(), b_c.sizes().vec());
         Tensor out = make_like_device(a_c, shape, a_c.dtype());
         TensorView out_v(out), a_v(a_c), b_v(b_c);
-        if (ok(topsatenLinalgCross(out_v, a_v, b_v, dim))) return out;
+        if (ok(topsatenLinalgCross(out_v, a_v, b_v, dim, vendor::stream()))) return out;
     }
 #endif
     return cpu_fallback::kernel<"linalg_cross", sig::linalg_cross>(self, other, dim);

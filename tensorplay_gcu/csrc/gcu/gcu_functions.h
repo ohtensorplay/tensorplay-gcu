@@ -53,25 +53,45 @@ inline Tensor host_tensor(const std::vector<int64_t>& sizes, DType dtype) {
     return Tensor(Storage(bytes), sizes, dtype);
 }
 
-// Move a contiguous tensor's bytes out of device memory.
+// Move a contiguous tensor's bytes out of device memory, ordered on the active stream.
 inline Tensor to_host(const Tensor& src) {
     if (src.device().is_cpu()) return src;
     check(src.is_contiguous(), "device-to-host copy needs a contiguous source");
     Tensor host = host_tensor(src.sizes().vec(), src.dtype());
-    gcu_sdk::copy(host.data_ptr(), src.data_ptr(),
-                  static_cast<size_t>(src.numel()) * elementSize(src.dtype()),
-                  gcu_sdk::CopyKind::DeviceToHost);
+    const size_t nbytes = static_cast<size_t>(src.numel()) * elementSize(src.dtype());
+    if (nbytes != 0) {
+        const int dev = src.device().index() >= 0 ? static_cast<int>(src.device().index())
+                                                  : current_device();
+        gcu_sdk::Stream s = gcu_sdk::current_stream(dev);
+        if (s != nullptr) {
+            gcu_sdk::copy_async(host.data_ptr(), src.data_ptr(), nbytes,
+                                gcu_sdk::CopyKind::DeviceToHost, s);
+            gcu_sdk::sync_stream(s, dev);
+        } else {
+            gcu_sdk::copy(host.data_ptr(), src.data_ptr(), nbytes,
+                          gcu_sdk::CopyKind::DeviceToHost);
+        }
+    }
     return host;
 }
 
-// Move a contiguous host tensor's bytes into an allocated device tensor.
+// Move a contiguous host tensor's bytes into an allocated device tensor, ordered on the active stream.
 inline void from_host(Tensor& dst, const Tensor& host) {
     if (dst.numel() == 0) return;
     check(host.is_contiguous(), "host-to-device copy needs a contiguous source");
     check(dst.is_contiguous(), "host-to-device copy needs a contiguous destination");
-    gcu_sdk::copy(dst.data_ptr(), host.data_ptr(),
-                  static_cast<size_t>(dst.numel()) * elementSize(dst.dtype()),
-                  gcu_sdk::CopyKind::HostToDevice);
+    const size_t nbytes = static_cast<size_t>(dst.numel()) * elementSize(dst.dtype());
+    const int dev = dst.device().index() >= 0 ? static_cast<int>(dst.device().index())
+                                              : current_device();
+    gcu_sdk::Stream s = gcu_sdk::current_stream(dev);
+    if (s != nullptr) {
+        gcu_sdk::copy_async(dst.data_ptr(), host.data_ptr(), nbytes,
+                            gcu_sdk::CopyKind::HostToDevice, s);
+        gcu_sdk::sync_stream(s, dev);
+    } else {
+        gcu_sdk::copy(dst.data_ptr(), host.data_ptr(), nbytes,
+                      gcu_sdk::CopyKind::HostToDevice);
+    }
 }
 
 } // namespace gcu

@@ -53,7 +53,7 @@ Tensor scaled_dot_product_attention_kernel(
         topsatenScalar_t scale_s{TOPSATEN_DATA_NONE, {}};
         if (scale.has_value()) scale_s = scalar_of(*scale, ScalarType::Float32);
         if (ok(topsatenScaledDotProductAttention(
-                out_v, q_v, k_v, v_v, m_v, dropout_p, is_causal, scale_s))) {
+                out_v, q_v, k_v, v_v, m_v, dropout_p, is_causal, scale_s, vendor::stream()))) {
             note_device_launch();
             return out;
         }

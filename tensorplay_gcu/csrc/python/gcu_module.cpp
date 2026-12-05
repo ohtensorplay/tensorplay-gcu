@@ -8,6 +8,7 @@
 #include "ops/op_statistics.h"
 #include "ops/register_fallback_ops.h"
 #include "gcu/gcu_caching_allocator.h"
+#include "gcu/gcu_caching_host_allocator.h"
 #include "gcu/gcu_functions.h"
 #include "gcu/gcu_context.h"
 #include "gcu/gcu_rng.h"
@@ -76,6 +77,7 @@ void tp_gcu_reset_peak_memory_stats(int index) {
 
 void tp_gcu_empty_cache() {
     tensorplay::gcu::CachingAllocator::instance().empty_cache();
+    tensorplay::gcu::CachingHostAllocator::instance().empty_cache();
 }
 
 int64_t tp_gcu_op_count() { return tensorplay::gcu::gcuOpCount(); }

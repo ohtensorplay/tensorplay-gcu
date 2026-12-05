@@ -4,6 +4,7 @@
 
 #include "Allocator.h"
 #include "gcu/gcu_caching_allocator.h"
+#include "gcu/gcu_caching_host_allocator.h"
 #include "gcu/gcu_functions.h"
 #include "PrivateUse1Hooks.h"
 #include "gcu/gcu_context.h"
@@ -50,7 +51,9 @@ struct GcuHooks final : PrivateUse1HooksInterface {
         return gcu_sdk::mem_info(static_cast<int>(index));
     }
 
-    bool is_pinned_ptr(const void*) const override { return false; }
+    bool is_pinned_ptr(const void* data) const override {
+        return CachingHostAllocator::instance().is_pinned_ptr(data);
+    }
 };
 
 GcuHooks hooks;

@@ -41,7 +41,7 @@ std::tuple<Tensor, Tensor, Tensor> native_group_norm_kernel(
         Tensor rstd = make_like_device(in_c, {N, group}, in_c.dtype());
         TensorView out_v(out), mean_v(mean), rstd_v(rstd), in_v(in_c), w_v(w_c), b_v(b_c);
         if (ok(topsatenNativeGroupNorm(out_v, mean_v, rstd_v, in_v, w_v, b_v,
-                                       N, C, HxW, group, eps))) {
+                                       N, C, HxW, group, eps, vendor::stream()))) {
             return std::make_tuple(out, mean, rstd);
         }
     }
@@ -95,7 +95,7 @@ std::tuple<Tensor, Tensor, Tensor> native_layer_norm_backward_kernel(
             static_cast<topsatenTensor&>(gw_v),
             static_cast<topsatenTensor&>(gb_v));
         if (ok(topsatenNativeLayerNormBackward(outs, go_v, in_v, size_of(normalized_shape),
-                                               m_v, r_v, w_v, b_v, mask))) {
+                                               m_v, r_v, w_v, b_v, mask, vendor::stream()))) {
             return std::make_tuple(gi, gw, gb);
         }
     }
@@ -143,7 +143,7 @@ std::tuple<Tensor, Tensor, Tensor> native_batch_norm_backward_kernel(
             static_cast<topsatenTensor>(gb_v));
         if (ok(topsatenNativeBatchNormBackward(outs, go_v, in_v, w_v, rm_v, rv_v,
                                                sm_v, si_v, train,
-                                               static_cast<float>(eps), mask))) {
+                                               static_cast<float>(eps), mask, vendor::stream()))) {
             return std::make_tuple(gi, gw, gb);
         }
     }
@@ -171,7 +171,7 @@ std::tuple<Tensor, Tensor, Tensor> native_batch_norm_legit_kernel(
         TensorView out_v(out), sm_v(save_mean), sv_v(save_var), in_v(in_c),
             w_v(w_c), b_v(b_c), rm_v(running_mean), rv_v(running_var);
         if (ok(topsatenNativeBatchNorm(out_v, sm_v, sv_v, in_v, w_v, b_v, rm_v, rv_v,
-                                       training, momentum, eps))) {
+                                       training, momentum, eps, vendor::stream()))) {
             return std::make_tuple(out, save_mean, save_var);
         }
     }
@@ -197,7 +197,7 @@ std::tuple<Tensor, Tensor, Tensor> native_batch_norm_legit_no_stats_kernel(
         TensorView out_v(out), sm_v(save_mean), sv_v(save_var), in_v(in_c),
             w_v(w_c), b_v(b_c), empty_rm, empty_rv;
         if (ok(topsatenNativeBatchNorm(out_v, sm_v, sv_v, in_v, w_v, b_v,
-                                       empty_rm, empty_rv, training, momentum, eps))) {
+                                       empty_rm, empty_rv, training, momentum, eps, vendor::stream()))) {
             return std::make_tuple(out, save_mean, save_var);
         }
     }
@@ -215,7 +215,7 @@ Tensor native_dropout_backward_kernel(const Tensor& grad_output, const Tensor& m
         Tensor m_c = ensure_dense(mask);
         Tensor out = make_like_device(go_c, go_c.sizes().vec(), go_c.dtype());
         TensorView out_v(out), go_v(go_c), m_v(m_c);
-        if (ok(topsatenNativeDropoutBackward(out_v, go_v, m_v, scale))) return out;
+        if (ok(topsatenNativeDropoutBackward(out_v, go_v, m_v, scale, vendor::stream()))) return out;
     }
 #endif
     return cpu_fallback::kernel<"native_dropout_backward",
@@ -233,7 +233,7 @@ Tensor embedding_dense_backward_kernel(const Tensor& grad_output, const Tensor& 
         Tensor out = make_like_device(go_c, {num_weights, emb_dim}, go_c.dtype());
         TensorView out_v(out), go_v(go_c), idx_v(idx_c);
         if (ok(topsatenEmbeddingDenseBackward(out_v, go_v, idx_v, num_weights,
-                                              padding_idx, scale_grad_by_freq))) {
+                                              padding_idx, scale_grad_by_freq, vendor::stream()))) {
             return out;
         }
     }
@@ -252,7 +252,7 @@ Tensor mse_loss_kernel(const Tensor& self, const Tensor& target, int64_t reducti
             reduction == 0 ? s_c.sizes().vec() : std::vector<int64_t>{};
         Tensor out = make_like_device(s_c, out_sizes, s_c.dtype());
         TensorView out_v(out), s_v(s_c), t_v(t_c);
-        if (ok(topsatenMseLoss(out_v, s_v, t_v, reduction))) return out;
+        if (ok(topsatenMseLoss(out_v, s_v, t_v, reduction, vendor::stream()))) return out;
     }
 #endif
     return cpu_fallback::kernel<"mse_loss", sig::mse_loss>(self, target, reduction);
@@ -268,7 +268,7 @@ Tensor mse_loss_backward_kernel(const Tensor& grad_output, const Tensor& self,
         Tensor t_c = ensure_dense(target);
         Tensor gi = make_like_device(s_c, s_c.sizes().vec(), s_c.dtype());
         TensorView gi_v(gi), go_v(go_c), s_v(s_c), t_v(t_c);
-        if (ok(topsatenMseLossBackward(gi_v, go_v, s_v, t_v, reduction))) return gi;
+        if (ok(topsatenMseLossBackward(gi_v, go_v, s_v, t_v, reduction, vendor::stream()))) return gi;
     }
 #endif
     return cpu_fallback::kernel<"mse_loss_backward", sig::mse_loss_backward>(
@@ -292,7 +292,7 @@ std::tuple<Tensor, Tensor> nll_loss_forward_kernel(
         auto outs = std::forward_as_tuple(
             static_cast<topsatenTensor&>(out_v),
             static_cast<topsatenTensor&>(tw_v));
-        if (ok(topsatenNllLossForward(outs, s_v, t_v, w_v, reduction, ignore_index))) {
+        if (ok(topsatenNllLossForward(outs, s_v, t_v, w_v, reduction, ignore_index, vendor::stream()))) {
             return std::make_tuple(out, total_w);
         }
     }
@@ -317,7 +317,7 @@ Tensor nll_loss_backward_kernel(const Tensor& grad_output, const Tensor& self,
         Tensor gi = make_like_device(s_c, s_c.sizes().vec(), s_c.dtype());
         TensorView gi_v(gi), go_v(go_c), s_v(s_c), t_v(t_c), w_v(w_c), tw_v(tw_c);
         if (ok(topsatenNllLossBackward(gi_v, go_v, s_v, t_v, w_v, reduction,
-                                       ignore_index, tw_v))) {
+                                       ignore_index, tw_v, vendor::stream()))) {
             return gi;
         }
     }
@@ -343,7 +343,7 @@ std::tuple<Tensor, Tensor> nll_loss2d_forward_kernel(
         auto outs = std::forward_as_tuple(
             static_cast<topsatenTensor&>(out_v),
             static_cast<topsatenTensor&>(tw_v));
-        if (ok(topsatenNllLoss2dForward(outs, s_v, t_v, w_v, reduction, ignore_index))) {
+        if (ok(topsatenNllLoss2dForward(outs, s_v, t_v, w_v, reduction, ignore_index, vendor::stream()))) {
             return std::make_tuple(out, total_w);
         }
     }
@@ -362,7 +362,7 @@ Tensor smooth_l1_loss_kernel(const Tensor& self, const Tensor& target,
             reduction == 0 ? s_c.sizes().vec() : std::vector<int64_t>{};
         Tensor out = make_like_device(s_c, out_sizes, s_c.dtype());
         TensorView out_v(out), s_v(s_c), t_v(t_c);
-        if (ok(topsatenSmoothL1Loss(out_v, s_v, t_v, reduction, beta))) return out;
+        if (ok(topsatenSmoothL1Loss(out_v, s_v, t_v, reduction, beta, vendor::stream()))) return out;
     }
 #endif
     return cpu_fallback::kernel<"smooth_l1_loss", sig::smooth_l1_loss>(
@@ -379,7 +379,7 @@ Tensor huber_loss_kernel(const Tensor& self, const Tensor& target,
             reduction == 0 ? s_c.sizes().vec() : std::vector<int64_t>{};
         Tensor out = make_like_device(s_c, out_sizes, s_c.dtype());
         TensorView out_v(out), s_v(s_c), t_v(t_c);
-        if (ok(topsatenHuberLoss(out_v, s_v, t_v, reduction, delta))) return out;
+        if (ok(topsatenHuberLoss(out_v, s_v, t_v, reduction, delta, vendor::stream()))) return out;
     }
 #endif
     return cpu_fallback::kernel<"huber_loss", sig::huber_loss>(
@@ -399,7 +399,7 @@ Tensor binary_cross_entropy_kernel(const Tensor& self, const Tensor& target,
             reduction == 0 ? s_c.sizes().vec() : std::vector<int64_t>{};
         Tensor out = make_like_device(s_c, out_sizes, s_c.dtype());
         TensorView out_v(out), s_v(s_c), t_v(t_c), w_v(w_c);
-        if (ok(topsatenBinaryCrossEntropy(out_v, s_v, t_v, w_v, reduction))) return out;
+        if (ok(topsatenBinaryCrossEntropy(out_v, s_v, t_v, w_v, reduction, vendor::stream()))) return out;
     }
 #endif
     return cpu_fallback::kernel<"binary_cross_entropy", sig::binary_cross_entropy>(
@@ -423,7 +423,7 @@ Tensor multi_margin_loss_kernel(const Tensor& self, const Tensor& target,
         if (ok(topsatenMultiMarginLoss(out_v, s_v, t_v,
                                        scalar_of(p.toDouble(), ScalarType::Int64),
                                        scalar_of(margin.toDouble(), s_c.dtype()),
-                                       w_v, reduction))) {
+                                       w_v, reduction, vendor::stream()))) {
             return out;
         }
     }

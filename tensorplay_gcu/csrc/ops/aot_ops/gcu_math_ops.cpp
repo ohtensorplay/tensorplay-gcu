@@ -114,7 +114,7 @@ Tensor logical_and_kernel(const Tensor& self, const Tensor& other) {
     if (auto out = binary_vendor(self, other, ScalarType::Bool,
                                  [](topsatenTensor& o, const topsatenTensor& a,
                                     const topsatenTensor& b) {
-                                     return topsatenLogicalAnd(o, a, b);
+                                     return topsatenLogicalAnd(o, a, b, vendor::stream());
                                  })) {
         return *out;
     }
@@ -127,7 +127,7 @@ Tensor logical_or_kernel(const Tensor& self, const Tensor& other) {
     if (auto out = binary_vendor(self, other, ScalarType::Bool,
                                  [](topsatenTensor& o, const topsatenTensor& a,
                                     const topsatenTensor& b) {
-                                     return topsatenLogicalOr(o, a, b);
+                                     return topsatenLogicalOr(o, a, b, vendor::stream());
                                  })) {
         return *out;
     }
@@ -140,7 +140,7 @@ Tensor logical_xor_kernel(const Tensor& self, const Tensor& other) {
     if (auto out = binary_vendor(self, other, ScalarType::Bool,
                                  [](topsatenTensor& o, const topsatenTensor& a,
                                     const topsatenTensor& b) {
-                                     return topsatenLogicalXor(o, a, b);
+                                     return topsatenLogicalXor(o, a, b, vendor::stream());
                                  })) {
         return *out;
     }
@@ -152,7 +152,7 @@ Tensor logical_not_kernel(const Tensor& self) {
 #if !defined(TP_GCU_SIMULATION)
     if (auto out = unary_vendor(self, ScalarType::Bool,
                                 [](topsatenTensor& o, const topsatenTensor& a) {
-                                    return topsatenLogicalNot(o, a);
+                                    return topsatenLogicalNot(o, a, vendor::stream());
                                 })) {
         return *out;
     }
@@ -166,7 +166,7 @@ Tensor bitwise_and_tensor_kernel(const Tensor& self, const Tensor& other) {
     if (auto out = binary_vendor(self, other, promote_pair(self, other),
                                  [](topsatenTensor& o, const topsatenTensor& a,
                                     const topsatenTensor& b) {
-                                     return topsatenBitwiseAnd(o, a, b);
+                                     return topsatenBitwiseAnd(o, a, b, vendor::stream());
                                  })) {
         return *out;
     }
@@ -179,7 +179,7 @@ Tensor bitwise_and_scalar_kernel(const Tensor& self, const Scalar& other) {
     if (auto out = binary_scalar_vendor(self, other, self.dtype(),
                                         [](topsatenTensor& o, const topsatenTensor& a,
                                            const topsatenScalar_t& b) {
-                                            return topsatenBitwiseAnd(o, a, b);
+                                            return topsatenBitwiseAnd(o, a, b, vendor::stream());
                                         })) {
         return *out;
     }
@@ -192,7 +192,7 @@ Tensor bitwise_or_tensor_kernel(const Tensor& self, const Tensor& other) {
     if (auto out = binary_vendor(self, other, promote_pair(self, other),
                                  [](topsatenTensor& o, const topsatenTensor& a,
                                     const topsatenTensor& b) {
-                                     return topsatenBitwiseOr(o, a, b);
+                                     return topsatenBitwiseOr(o, a, b, vendor::stream());
                                  })) {
         return *out;
     }
@@ -205,7 +205,7 @@ Tensor bitwise_or_scalar_kernel(const Tensor& self, const Scalar& other) {
     if (auto out = binary_scalar_vendor(self, other, self.dtype(),
                                         [](topsatenTensor& o, const topsatenTensor& a,
                                            const topsatenScalar_t& b) {
-                                            return topsatenBitwiseOr(o, a, b);
+                                            return topsatenBitwiseOr(o, a, b, vendor::stream());
                                         })) {
         return *out;
     }
@@ -218,7 +218,7 @@ Tensor bitwise_xor_tensor_kernel(const Tensor& self, const Tensor& other) {
     if (auto out = binary_vendor(self, other, promote_pair(self, other),
                                  [](topsatenTensor& o, const topsatenTensor& a,
                                     const topsatenTensor& b) {
-                                     return topsatenBitwiseXor(o, a, b);
+                                     return topsatenBitwiseXor(o, a, b, vendor::stream());
                                  })) {
         return *out;
     }
@@ -231,7 +231,7 @@ Tensor bitwise_xor_scalar_kernel(const Tensor& self, const Scalar& other) {
     if (auto out = binary_scalar_vendor(self, other, self.dtype(),
                                         [](topsatenTensor& o, const topsatenTensor& a,
                                            const topsatenScalar_t& b) {
-                                            return topsatenBitwiseXor(o, a, b);
+                                            return topsatenBitwiseXor(o, a, b, vendor::stream());
                                         })) {
         return *out;
     }
@@ -246,10 +246,10 @@ Tensor bitwise_not_kernel(const Tensor& self) {
             Tensor a32 = to_int32_index(self);
             Tensor out32 = make_like_device(a32, a32.sizes().vec(), ScalarType::Int32);
             TensorView out_v(out32), a_v(a32);
-            if (ok(topsatenBitwiseNot(out_v, a_v))) return to_int64_index(out32);
+            if (ok(topsatenBitwiseNot(out_v, a_v, vendor::stream()))) return to_int64_index(out32);
         } else if (auto out = unary_vendor(self, self.dtype(),
                                            [](topsatenTensor& o, const topsatenTensor& a) {
-                                               return topsatenBitwiseNot(o, a);
+                                               return topsatenBitwiseNot(o, a, vendor::stream());
                                            })) {
             return *out;
         }
@@ -263,7 +263,7 @@ Tensor lshift_tensor_kernel(const Tensor& self, const Tensor& other) {
     if (auto out = binary_vendor(self, other, self.dtype(),
                                  [](topsatenTensor& o, const topsatenTensor& a,
                                     const topsatenTensor& b) {
-                                     return topsatenLShift(o, a, b);
+                                     return topsatenLShift(o, a, b, vendor::stream());
                                  })) {
         return *out;
     }
@@ -277,7 +277,7 @@ Tensor lshift_scalar_kernel(const Tensor& self, const Scalar& other) {
     if (auto out = binary_scalar_vendor(self, other, self.dtype(),
                                         [](topsatenTensor& o, const topsatenTensor& a,
                                            const topsatenScalar_t& b) {
-                                            return topsatenLShift(o, a, b);
+                                            return topsatenLShift(o, a, b, vendor::stream());
                                         })) {
         return *out;
     }
@@ -291,7 +291,7 @@ Tensor rshift_tensor_kernel(const Tensor& self, const Tensor& other) {
     if (auto out = binary_vendor(self, other, self.dtype(),
                                  [](topsatenTensor& o, const topsatenTensor& a,
                                     const topsatenTensor& b) {
-                                     return topsatenRShift(o, a, b);
+                                     return topsatenRShift(o, a, b, vendor::stream());
                                  })) {
         return *out;
     }
@@ -305,7 +305,7 @@ Tensor rshift_scalar_kernel(const Tensor& self, const Scalar& other) {
     if (auto out = binary_scalar_vendor(self, other, self.dtype(),
                                         [](topsatenTensor& o, const topsatenTensor& a,
                                            const topsatenScalar_t& b) {
-                                            return topsatenRShift(o, a, b);
+                                            return topsatenRShift(o, a, b, vendor::stream());
                                         })) {
         return *out;
     }
@@ -319,7 +319,7 @@ Tensor isposinf_kernel(const Tensor& self) {
 #if !defined(TP_GCU_SIMULATION)
     if (auto out = unary_vendor(self, ScalarType::Bool,
                                 [](topsatenTensor& o, const topsatenTensor& a) {
-                                    return topsatenIsposinf(o, a);
+                                    return topsatenIsposinf(o, a, vendor::stream());
                                 })) {
         return *out;
     }
@@ -331,7 +331,7 @@ Tensor isneginf_kernel(const Tensor& self) {
 #if !defined(TP_GCU_SIMULATION)
     if (auto out = unary_vendor(self, ScalarType::Bool,
                                 [](topsatenTensor& o, const topsatenTensor& a) {
-                                    return topsatenIsneginf(o, a);
+                                    return topsatenIsneginf(o, a, vendor::stream());
                                 })) {
         return *out;
     }
@@ -345,7 +345,7 @@ Tensor isnan_kernel(const Tensor& self) {
         Tensor in_c = ensure_dense(self);
         Tensor out = make_like_device(in_c, in_c.sizes().vec(), ScalarType::Bool);
         TensorView out_v(out), in_v(in_c);
-        if (ok(topsatenNe(out_v, in_v, in_v))) return out;
+        if (ok(topsatenNe(out_v, in_v, in_v, vendor::stream()))) return out;
     }
 #endif
     return cpu_fallback::kernel<"isnan", sig::isnan>(self);
@@ -359,8 +359,8 @@ Tensor isinf_kernel(const Tensor& self) {
         Tensor neg = make_like_device(in_c, in_c.sizes().vec(), ScalarType::Bool);
         Tensor out = make_like_device(in_c, in_c.sizes().vec(), ScalarType::Bool);
         TensorView pos_v(pos), neg_v(neg), out_v(out), in_v(in_c);
-        if (ok(topsatenIsposinf(pos_v, in_v)) && ok(topsatenIsneginf(neg_v, in_v)) &&
-            ok(topsatenLogicalOr(out_v, pos_v, neg_v))) {
+        if (ok(topsatenIsposinf(pos_v, in_v, vendor::stream())) && ok(topsatenIsneginf(neg_v, in_v, vendor::stream())) &&
+            ok(topsatenLogicalOr(out_v, pos_v, neg_v, vendor::stream()))) {
             return out;
         }
     }
@@ -381,7 +381,7 @@ Tensor nan_to_num_kernel(const Tensor& self, const Scalar& nan,
         topsatenScalar_t neg_s{TOPSATEN_DATA_NONE, {}};
         if (posinf.has_value()) pos_s = scalar_of(posinf->toDouble(), in_c.dtype());
         if (neginf.has_value()) neg_s = scalar_of(neginf->toDouble(), in_c.dtype());
-        if (ok(topsatenNanToNum(out_v, in_v, nan_s, pos_s, neg_s))) return out;
+        if (ok(topsatenNanToNum(out_v, in_v, nan_s, pos_s, neg_s, vendor::stream()))) return out;
     }
 #endif
     return cpu_fallback::kernel<"nan_to_num", sig::nan_to_num>(self, nan, posinf, neginf);
@@ -404,7 +404,7 @@ Tensor nan_to_num_kernel(const Tensor& self, const Scalar& nan,
     Tensor NAME##_kernel(const Tensor& self) {                                      \
         if (auto out = unary_vendor(self, promote_float(self),                      \
                                     [](topsatenTensor& o, const topsatenTensor& a) {\
-                                        return TOPSATEN_FN(o, a);                   \
+                                        return TOPSATEN_FN(o, a, vendor::stream()); \
                                     })) {                                           \
             return *out;                                                            \
         }                                                                           \
@@ -438,7 +438,7 @@ DEFINE_MATH_UNARY(i0, topsateni0)
         if (auto out = binary_vendor(self, other, promote_pair(self, other),        \
                                      [](topsatenTensor& o, const topsatenTensor& a, \
                                         const topsatenTensor& b) {                  \
-                                         return TOPSATEN_FN(o, a, b);               \
+                                         return TOPSATEN_FN(o, a, b, vendor::stream()); \
                                      })) {                                          \
             return *out;                                                            \
         }                                                                           \
@@ -466,7 +466,7 @@ Tensor copysign_tensor_kernel(const Tensor& self, const Tensor& other) {
     if (auto out = binary_vendor(self, other, promote_pair(self, other),
                                  [](topsatenTensor& o, const topsatenTensor& a,
                                     const topsatenTensor& b) {
-                                     return topsatenCopysign(o, a, b);
+                                     return topsatenCopysign(o, a, b, vendor::stream());
                                  })) {
         return *out;
     }
@@ -479,7 +479,7 @@ Tensor copysign_scalar_kernel(const Tensor& self, const Scalar& other) {
     if (auto out = binary_scalar_vendor(self, other, promote_float(self),
                                         [](topsatenTensor& o, const topsatenTensor& a,
                                            const topsatenScalar_t& b) {
-                                            return topsatenCopysign(o, a, b);
+                                            return topsatenCopysign(o, a, b, vendor::stream());
                                         })) {
         return *out;
     }
@@ -492,7 +492,7 @@ Tensor xlogy_tensor_kernel(const Tensor& self, const Tensor& other) {
     if (auto out = binary_vendor(self, other, promote_pair(self, other),
                                  [](topsatenTensor& o, const topsatenTensor& a,
                                     const topsatenTensor& b) {
-                                     return topsatenXlogy(o, a, b);
+                                     return topsatenXlogy(o, a, b, vendor::stream());
                                  })) {
         return *out;
     }
@@ -507,7 +507,7 @@ Tensor rsub_tensor_kernel(const Tensor& self, const Tensor& other, const Scalar&
                                      const topsatenTensor& b) {
                                      return topsatenSub(o, a, b,
                                                         scalar_of(alpha.toDouble(),
-                                                                  promote_pair(self, other)));
+                                                                  promote_pair(self, other)), vendor::stream());
                                  })) {
         return *out;
     }
@@ -522,7 +522,7 @@ Tensor rsub_scalar_kernel(const Tensor& self, const Scalar& other, const Scalar&
         Tensor out = make_like_device(in_c, in_c.sizes().vec(), in_c.dtype());
         TensorView out_v(out), in_v(in_c);
         if (ok(topsatenRsub(out_v, in_v, scalar_of(other.toDouble(), in_c.dtype()),
-                            scalar_of(alpha.toDouble(), in_c.dtype())))) {
+                            scalar_of(alpha.toDouble(), in_c.dtype()), vendor::stream()))) {
             return out;
         }
     }
@@ -537,7 +537,7 @@ Tensor clamp_min_scalar_kernel(const Tensor& self, const Scalar& min) {
         Tensor out = make_like_device(in_c, in_c.sizes().vec(), in_c.dtype());
         TensorView out_v(out), in_v(in_c);
         if (ok(topsatenClampMin(out_v, in_v, scalar_of(min.toDouble(), in_c.dtype()),
-                                static_cast<topsStream_t>(nullptr)))) {
+                                vendor::stream()))) {
             return out;
         }
     }
@@ -551,7 +551,7 @@ Tensor clamp_min_tensor_kernel(const Tensor& self, const Tensor& min) {
                                  [](topsatenTensor& o, const topsatenTensor& a,
                                     const topsatenTensor& b) {
                                      return topsatenClampMin(
-                                         o, a, b, static_cast<topsStream_t>(nullptr));
+                                         o, a, b, vendor::stream());
                                  })) {
         return *out;
     }
@@ -566,7 +566,7 @@ Tensor clamp_max_scalar_kernel(const Tensor& self, const Scalar& max) {
         Tensor out = make_like_device(in_c, in_c.sizes().vec(), in_c.dtype());
         TensorView out_v(out), in_v(in_c);
         if (ok(topsatenClampMax(out_v, in_v, scalar_of(max.toDouble(), in_c.dtype()),
-                                static_cast<topsStream_t>(nullptr)))) {
+                                vendor::stream()))) {
             return out;
         }
     }
@@ -580,7 +580,7 @@ Tensor clamp_max_tensor_kernel(const Tensor& self, const Tensor& max) {
                                  [](topsatenTensor& o, const topsatenTensor& a,
                                     const topsatenTensor& b) {
                                      return topsatenClampMax(
-                                         o, a, b, static_cast<topsStream_t>(nullptr));
+                                         o, a, b, vendor::stream());
                                  })) {
         return *out;
     }
@@ -597,7 +597,7 @@ Tensor lerp_scalar_kernel(const Tensor& self, const Tensor& end, const Scalar& w
         const DType dt = promote_pair(a_c, b_c);
         Tensor out = make_like_device(a_c, shape, dt);
         TensorView out_v(out), a_v(a_c), b_v(b_c);
-        if (ok(topsatenLerp(out_v, a_v, b_v, scalar_of(weight.toDouble(), dt)))) return out;
+        if (ok(topsatenLerp(out_v, a_v, b_v, scalar_of(weight.toDouble(), dt), vendor::stream()))) return out;
     }
 #endif
     return cpu_fallback::kernel<"lerp.Scalar", sig::lerp__Scalar>(self, end, weight);
@@ -614,7 +614,7 @@ Tensor lerp_tensor_kernel(const Tensor& self, const Tensor& end, const Tensor& w
         const DType dt = promote_pair(a_c, b_c);
         Tensor out = make_like_device(a_c, shape, dt);
         TensorView out_v(out), a_v(a_c), b_v(b_c), w_v(w_c);
-        if (ok(topsatenLerp(out_v, a_v, b_v, w_v))) return out;
+        if (ok(topsatenLerp(out_v, a_v, b_v, w_v, vendor::stream()))) return out;
     }
 #endif
     return cpu_fallback::kernel<"lerp.Tensor", sig::lerp__Tensor>(self, end, weight);
@@ -633,7 +633,7 @@ Tensor addcmul_kernel(const Tensor& self, const Tensor& tensor1, const Tensor& t
         Tensor out = make_like_device(s_c, shape, s_c.dtype());
         TensorView out_v(out), s_v(s_c), t1_v(t1_c), t2_v(t2_c);
         if (ok(topsatenAddcmul(out_v, s_v, t1_v, t2_v,
-                               scalar_of(value.toDouble(), out.dtype())))) {
+                               scalar_of(value.toDouble(), out.dtype()), vendor::stream()))) {
             return out;
         }
     }
@@ -654,7 +654,7 @@ Tensor addcdiv_kernel(const Tensor& self, const Tensor& tensor1, const Tensor& t
         Tensor out = make_like_device(s_c, shape, s_c.dtype());
         TensorView out_v(out), s_v(s_c), t1_v(t1_c), t2_v(t2_c);
         if (ok(topsatenAddcdiv(out_v, s_v, t1_v, t2_v,
-                               scalar_of(value.toDouble(), out.dtype())))) {
+                               scalar_of(value.toDouble(), out.dtype()), vendor::stream()))) {
             return out;
         }
     }

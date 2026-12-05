@@ -88,7 +88,7 @@ std::optional<Tensor> vendor_convolution(
 
     TensorView out_v(out), in_v(in_c), w_v(w_c), b_v(b_c);
     if (ok(topsatenConvolution(out_v, in_v, w_v, b_v, size_of(st), size_of(pd),
-                               size_of(dl), transposed, size_of(op), groups))) {
+                               size_of(dl), transposed, size_of(op), groups, vendor::stream()))) {
         return out;
     }
     return std::nullopt;
@@ -198,7 +198,7 @@ std::tuple<Tensor, Tensor, Tensor> convolution_backward_kernel(
             static_cast<topsatenTensor&>(gb_v));
         if (ok(topsatenConvolutionBackward(outs, go_v, in_v, w_v, size_of(b_sizes),
                                            size_of(st), size_of(pd), size_of(dl),
-                                           transposed, size_of(op), groups, mask))) {
+                                           transposed, size_of(op), groups, mask, vendor::stream()))) {
             return std::make_tuple(grad_in, grad_w, grad_b);
         }
     }
@@ -231,7 +231,7 @@ Tensor im2col_kernel(const Tensor& self, const std::vector<int64_t>& kernel_size
             Tensor out = make_like_device(in_c, out_sizes, in_c.dtype());
             TensorView out_v(out), in_v(in_c);
             if (ok(topsatenIm2col(out_v, in_v, size_of(kernel_size), size_of(dilation),
-                                  size_of(padding), size_of(stride)))) {
+                                  size_of(padding), size_of(stride), vendor::stream()))) {
                 return out;
             }
         }
@@ -263,7 +263,7 @@ Tensor col2im_kernel(const Tensor& self, const std::vector<int64_t>& output_size
             Tensor out = make_like_device(in_c, out_sizes, in_c.dtype());
             TensorView out_v(out), in_v(in_c);
             if (ok(topsatenCol2im(out_v, in_v, size_of(output_size), size_of(kernel_size),
-                                  size_of(dilation), size_of(padding), size_of(stride)))) {
+                                  size_of(dilation), size_of(padding), size_of(stride), vendor::stream()))) {
                 return out;
             }
         }

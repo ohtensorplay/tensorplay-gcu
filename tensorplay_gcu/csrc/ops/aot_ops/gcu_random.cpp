@@ -121,7 +121,7 @@ Tensor rand_impl(const std::vector<int64_t>& sizes, std::optional<DType> dtype,
         if (result.numel() == 0) return result;
         vendor::TensorView out_v(result);
         auto state = make_philox_state(idx);
-        if (vendor::ok(topsatenRngUniform(out_v, 0.0, 1.0, state))) {
+        if (vendor::ok(topsatenRngUniform(out_v, 0.0, 1.0, state, vendor::stream()))) {
             note_device_launch();
             return result;
         }
@@ -140,7 +140,7 @@ Tensor randn_impl(const std::vector<int64_t>& sizes, std::optional<DType> dtype,
         if (result.numel() == 0) return result;
         vendor::TensorView out_v(result);
         auto gen = make_vendor_gen(idx);
-        if (vendor::ok(topsatenNormal(out_v, 0.0, 1.0, gen))) {
+        if (vendor::ok(topsatenNormal(out_v, 0.0, 1.0, gen, vendor::stream()))) {
             note_device_launch();
             return result;
         }
@@ -394,7 +394,7 @@ Tensor& uniform_kernel(Tensor& self, double from, double to, std::optional<Gener
             ? static_cast<int>(self.device().index()) : current_device();
         vendor::TensorView self_v(self);
         auto state = make_philox_state(idx);
-        if (vendor::ok(topsatenRngUniform(self_v, from, to, state))) {
+        if (vendor::ok(topsatenRngUniform(self_v, from, to, state, vendor::stream()))) {
             note_device_launch();
             return self;
         }
@@ -414,7 +414,7 @@ Tensor& normal_kernel(Tensor& self, double mean, double std, std::optional<Gener
             ? static_cast<int>(self.device().index()) : current_device();
         vendor::TensorView self_v(self);
         auto gen = make_vendor_gen(idx);
-        if (vendor::ok(topsatenNormal(self_v, mean, std, gen))) {
+        if (vendor::ok(topsatenNormal(self_v, mean, std, gen, vendor::stream()))) {
             note_device_launch();
             return self;
         }
@@ -433,7 +433,7 @@ Tensor& exponential_kernel(Tensor& self, double lambd, std::optional<Generator> 
             ? static_cast<int>(self.device().index()) : current_device();
         vendor::TensorView self_v(self);
         auto gen = make_vendor_gen(idx);
-        if (vendor::ok(topsatenExponential(self_v, lambd, gen))) {
+        if (vendor::ok(topsatenExponential(self_v, lambd, gen, vendor::stream()))) {
             note_device_launch();
             return self;
         }
@@ -458,7 +458,7 @@ Tensor multinomial_kernel(const Tensor& self, int64_t num_samples, bool replacem
         Tensor out = vendor::make_like_device(in_c, out_sizes, out_dt);
         vendor::TensorView out_v(out), in_v(in_c);
         auto gen = make_vendor_gen(idx);
-        if (vendor::ok(topsatenMultinomial(out_v, in_v, num_samples, replacement, gen))) {
+        if (vendor::ok(topsatenMultinomial(out_v, in_v, num_samples, replacement, gen, vendor::stream()))) {
             note_device_launch();
             return vendor::is_gcu300() ? vendor::to_int64_index(out) : out;
         }
@@ -477,7 +477,7 @@ Tensor poisson_kernel(const Tensor& self, std::optional<Generator> generator) {
         Tensor out = vendor::make_like_device(in_c, in_c.sizes().vec(), in_c.dtype());
         vendor::TensorView out_v(out), in_v(in_c);
         auto gen = make_vendor_gen(idx);
-        if (vendor::ok(topsatenPoisson(out_v, in_v, gen))) {
+        if (vendor::ok(topsatenPoisson(out_v, in_v, gen, vendor::stream()))) {
             note_device_launch();
             return out;
         }

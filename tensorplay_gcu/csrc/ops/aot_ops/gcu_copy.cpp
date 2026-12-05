@@ -7,6 +7,7 @@
 #include "CpuFallback.h"
 #include "Dispatcher.h"
 #include "gcu/gcu_caching_allocator.h"
+#include "gcu/gcu_caching_host_allocator.h"
 #include "ops/aot_ops/gcu_ops.h"
 #include "gcu/gcu_functions.h"
 #include "LocalDispatchKeySet.h"
@@ -64,7 +65,8 @@ Tensor& copy_kernel(Tensor& self, const Tensor& src, bool non_blocking) {
             if (same_dtype && both_contig) {
                 if (self.data_ptr() != src.data_ptr()) {
                     gcu_sdk::copy_async(self.data_ptr(), src.data_ptr(), nbytes,
-                                        gcu_sdk::CopyKind::DeviceToDevice, nullptr);
+                                        gcu_sdk::CopyKind::DeviceToDevice,
+                                        gcu_sdk::current_stream(dst_idx));
                 }
                 note_device_launch();
                 return self;
@@ -83,14 +85,20 @@ Tensor& copy_kernel(Tensor& self, const Tensor& src, bool non_blocking) {
             return self;
         }
     } else if (same_dtype && both_contig) {
-        if (ours_dst) {
-            gcu_sdk::copy(self.data_ptr(), src.data_ptr(), nbytes,
-                          gcu_sdk::CopyKind::HostToDevice);
+        const int dev = ours_dst ? index_of(self.device()) : index_of(src.device());
+        gcu_sdk::Stream stream = gcu_sdk::current_stream(dev);
+        const void* host_ptr = ours_dst ? src.data_ptr() : self.data_ptr();
+        const bool pinned = CachingHostAllocator::instance().is_pinned_ptr(host_ptr);
+        const gcu_sdk::CopyKind kind = ours_dst ? gcu_sdk::CopyKind::HostToDevice
+                                                : gcu_sdk::CopyKind::DeviceToHost;
+        if (non_blocking && pinned) {
+            gcu_sdk::copy_async(self.data_ptr(), src.data_ptr(), nbytes, kind, stream);
+        } else if (stream != nullptr) {
+            gcu_sdk::copy_async(self.data_ptr(), src.data_ptr(), nbytes, kind, stream);
+            gcu_sdk::sync_stream(stream, dev);
         } else {
-            gcu_sdk::copy(self.data_ptr(), src.data_ptr(), nbytes,
-                          gcu_sdk::CopyKind::DeviceToHost);
+            gcu_sdk::copy(self.data_ptr(), src.data_ptr(), nbytes, kind);
         }
-        (void)non_blocking;
         note_device_launch();
         return self;
     }
@@ -153,6 +161,32 @@ Tensor ones_like_kernel(const Tensor& self, DType dtype, std::optional<Device> d
     return full_like_kernel(self, Scalar(1.0), dtype, device);
 }
 
+bool is_pinned_cpu_kernel(const Tensor& self, std::optional<Device> device) {
+    check(!device.has_value() || device->is_cpu() || device->is_privateuse1(),
+          "is_pinned expects a CPU or GCU device");
+    if (!self.defined() || !self.device().is_cpu()) return false;
+    return self.data_ptr() != nullptr &&
+           CachingHostAllocator::instance().is_pinned_ptr(self.data_ptr());
+}
+
+Tensor pin_memory_cpu_kernel(const Tensor& self, std::optional<Device> device) {
+    check(!device.has_value() || device->is_cpu() || device->is_privateuse1(),
+          "pin_memory expects a CPU or GCU device");
+    if (!self.defined()) return Tensor();
+    check(self.device().is_cpu(), "cannot pin a non-CPU tensor");
+    if (is_pinned_cpu_kernel(self, std::nullopt)) return self;
+    const auto sizes = self.sizes().vec();
+    const size_t nbytes = static_cast<size_t>(numel_of(sizes)) * elementSize(self.dtype());
+    Storage storage(nbytes, &CachingHostAllocator::instance(), Device(DeviceType::CPU));
+    Tensor result(std::move(storage), sizes, self.dtype());
+    if (nbytes != 0) {
+        impl::ExcludeDispatchKeyGuard below(DispatchKeySet::autograd_keys());
+        DispatchStub<Tensor&, Tensor&, const Tensor&, bool>::call(
+            "copy_", DispatchKey::CPU, result, self, false);
+    }
+    return result;
+}
+
 } // namespace
 
 Tensor& copy_device(Tensor& dst, const Tensor& src, bool non_blocking) {
@@ -174,6 +208,11 @@ TENSORPLAY_LIBRARY_IMPL(PrivateUse1, GcuCopyKernels) {
     m.impl("zero_", static_cast<sig::zero_*>(&zero_kernel));
     m.impl("clone", static_cast<sig::clone*>(&clone_kernel));
     m.impl("contiguous", static_cast<sig::contiguous*>(&contiguous_kernel));
+}
+
+TENSORPLAY_LIBRARY_IMPL(CPU, GcuPinnedHostKernels) {
+    m.impl("is_pinned", static_cast<sig::is_pinned*>(&is_pinned_cpu_kernel));
+    m.impl("pin_memory", static_cast<sig::pin_memory*>(&pin_memory_cpu_kernel));
 }
 
 } // namespace gcu

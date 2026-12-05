@@ -74,7 +74,7 @@ Tensor adaptive_avg_pool2d_kernel(const Tensor& input,
         Tensor in_c = ensure_dense(input);
         Tensor out = make_like_device(in_c, out_sizes, in_c.dtype());
         TensorView out_v(out), in_v(in_c);
-        if (ok(topsatenAdaptiveAvgPool2d(out_v, in_v, size_of(output_size)))) return out;
+        if (ok(topsatenAdaptiveAvgPool2d(out_v, in_v, size_of(output_size), vendor::stream()))) return out;
     }
 #endif
     return cpu_fallback::kernel<"adaptive_avg_pool2d", sig::adaptive_avg_pool2d>(
@@ -107,7 +107,7 @@ Tensor avg_pool3d_kernel(const Tensor& input, const std::vector<int64_t>& kernel
                 div_s = scalar_of(static_cast<double>(*divisor_override), ScalarType::Int64);
             }
             if (ok(topsatenAvgPool3d(out_v, in_v, size_of(k), size_of(s), size_of(p),
-                                     ceil_mode, count_include_pad, div_s))) {
+                                     ceil_mode, count_include_pad, div_s, vendor::stream()))) {
                 return out;
             }
         }
@@ -142,7 +142,7 @@ std::tuple<Tensor, Tensor> max_pool3d_with_indices_kernel(
             Tensor idx = make_like_device(in_c, out_sizes, idx_dt);
             TensorView out_v(out), idx_v(idx), in_v(in_c);
             if (ok(topsatenMaxPool3dWithIndices(out_v, idx_v, in_v, size_of(k), size_of(s),
-                                                size_of(p), size_of(d), ceil_mode))) {
+                                                size_of(p), size_of(d), ceil_mode, vendor::stream()))) {
                 return std::make_tuple(out, is_gcu300() ? to_int64_index(idx) : idx);
             }
         }
@@ -161,7 +161,7 @@ Tensor upsample_nearest1d_kernel(const Tensor& self, const std::vector<int64_t>&
         Tensor out = make_like_device(in_c, {in_c.sizes()[0], in_c.sizes()[1], output_size[0]},
                                       in_c.dtype());
         TensorView out_v(out), in_v(in_c);
-        if (ok(topsatenUpsampleNearest1d(out_v, in_v, size_of(output_size), opt_scale(scales)))) {
+        if (ok(topsatenUpsampleNearest1d(out_v, in_v, size_of(output_size), opt_scale(scales), vendor::stream()))) {
             return out;
         }
     }
@@ -182,7 +182,7 @@ Tensor upsample_nearest2d_kernel(const Tensor& self, const std::vector<int64_t>&
             in_c.dtype());
         TensorView out_v(out), in_v(in_c);
         if (ok(topsatenUpsampleNearest2d(out_v, in_v, size_of(output_size),
-                                         opt_scale(scales_h), opt_scale(scales_w)))) {
+                                         opt_scale(scales_h), opt_scale(scales_w), vendor::stream()))) {
             return out;
         }
     }
@@ -205,7 +205,7 @@ Tensor upsample_nearest3d_kernel(const Tensor& self, const std::vector<int64_t>&
         TensorView out_v(out), in_v(in_c);
         if (ok(topsatenUpsampleNearest3d(out_v, in_v, size_of(output_size),
                                          opt_scale(scales_d), opt_scale(scales_h),
-                                         opt_scale(scales_w)))) {
+                                         opt_scale(scales_w), vendor::stream()))) {
             return out;
         }
     }
@@ -224,7 +224,7 @@ Tensor upsample_linear1d_kernel(const Tensor& self, const std::vector<int64_t>& 
                                       in_c.dtype());
         TensorView out_v(out), in_v(in_c);
         if (ok(topsatenUpsampleLinear1d(out_v, in_v, size_of(output_size), align_corners,
-                                        opt_scale(scales)))) {
+                                        opt_scale(scales), vendor::stream()))) {
             return out;
         }
     }
@@ -245,7 +245,7 @@ Tensor upsample_bilinear2d_kernel(const Tensor& self, const std::vector<int64_t>
             in_c.dtype());
         TensorView out_v(out), in_v(in_c);
         if (ok(topsatenUpsampleBilinear2d(out_v, in_v, size_of(output_size), align_corners,
-                                          opt_scale(scales_h), opt_scale(scales_w)))) {
+                                          opt_scale(scales_h), opt_scale(scales_w), vendor::stream()))) {
             return out;
         }
     }
@@ -266,7 +266,7 @@ Tensor upsample_bicubic2d_kernel(const Tensor& self, const std::vector<int64_t>&
             in_c.dtype());
         TensorView out_v(out), in_v(in_c);
         if (ok(topsatenUpsampleBicubic2d(out_v, in_v, size_of(output_size), align_corners,
-                                         opt_scale(scales_h), opt_scale(scales_w)))) {
+                                         opt_scale(scales_h), opt_scale(scales_w), vendor::stream()))) {
             return out;
         }
     }
@@ -289,7 +289,7 @@ Tensor upsample_trilinear3d_kernel(const Tensor& self, const std::vector<int64_t
         TensorView out_v(out), in_v(in_c);
         if (ok(topsatenUpsampleTrilinear3d(out_v, in_v, size_of(output_size), align_corners,
                                            opt_scale(scales_d), opt_scale(scales_h),
-                                           opt_scale(scales_w), nullptr))) {
+                                           opt_scale(scales_w), vendor::stream()))) {
             return out;
         }
     }
@@ -311,7 +311,7 @@ Tensor grid_sampler_2d_kernel(const Tensor& input, const Tensor& grid,
             in_c.dtype());
         TensorView out_v(out), in_v(in_c), g_v(g_c);
         if (ok(topsatenGridSampler2d(out_v, in_v, g_v, interpolation_mode,
-                                     padding_mode, align_corners))) {
+                                     padding_mode, align_corners, vendor::stream()))) {
             return out;
         }
     }
@@ -334,7 +334,7 @@ Tensor grid_sampler_3d_kernel(const Tensor& input, const Tensor& grid,
             in_c.dtype());
         TensorView out_v(out), in_v(in_c), g_v(g_c);
         if (ok(topsatenGridSampler3d(out_v, in_v, g_v, interpolation_mode,
-                                     padding_mode, align_corners))) {
+                                     padding_mode, align_corners, vendor::stream()))) {
             return out;
         }
     }
@@ -351,7 +351,9 @@ Tensor grid_sampler_3d_kernel(const Tensor& input, const Tensor& grid,
                 Tensor in_c = ensure_dense(self);                                        \
                 Tensor out = make_like_device(in_c, *out_sizes, in_c.dtype());           \
                 TensorView out_v(out), in_v(in_c);                                       \
-                if (ok(TOPSATEN_FN(out_v, in_v, size_of(padding)))) return out;          \
+                if (ok(TOPSATEN_FN(out_v, in_v, size_of(padding), vendor::stream()))) {  \
+                    return out;                                                          \
+                }                                                                        \
             }                                                                            \
         }                                                                                \
         return cpu_fallback::kernel<#NAME, sig::NAME>(self, padding);                    \
@@ -378,7 +380,7 @@ Tensor channel_shuffle_kernel(const Tensor& self, int64_t groups) {
         Tensor in_c = ensure_dense(self);
         Tensor out = make_like_device(in_c, in_c.sizes().vec(), in_c.dtype());
         TensorView out_v(out), in_v(in_c);
-        if (ok(topsatenChannelShuffle(out_v, in_v, groups))) return out;
+        if (ok(topsatenChannelShuffle(out_v, in_v, groups, vendor::stream()))) return out;
     }
 #endif
     return cpu_fallback::kernel<"channel_shuffle", sig::channel_shuffle>(self, groups);

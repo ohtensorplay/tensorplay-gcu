@@ -56,7 +56,7 @@ Tensor arange_start_step_impl(const Scalar& start, const Scalar& end, const Scal
                     TensorView out_v(out);
                     if (ok(topsatenArange(out_v, scalar_of(s, run_dt), scalar_of(e, run_dt),
                                           scalar_of(st, run_dt), dtype_of(run_dt),
-                                          TOPSATEN_LAYOUT_STRIDED, false))) {
+                                          TOPSATEN_LAYOUT_STRIDED, false, vendor::stream()))) {
                         return narrow ? to_int64_index(out) : out;
                     }
                 }
@@ -100,7 +100,7 @@ Tensor linspace_kernel(const Scalar& start, const Scalar& end, int64_t steps,
             if (steps == 0) return out;
             TensorView out_v(out);
             if (ok(topsatenLinspace(out_v, scalar_of(start.toDouble(), dt),
-                                    scalar_of(end.toDouble(), dt), steps))) {
+                                    scalar_of(end.toDouble(), dt), steps, vendor::stream()))) {
                 return out;
             }
         }
@@ -119,7 +119,7 @@ Tensor logspace_kernel(const Scalar& start, const Scalar& end, int64_t steps,
             if (steps == 0) return out;
             TensorView out_v(out);
             if (ok(topsatenLogspace(out_v, scalar_of(start.toDouble(), dt),
-                                    scalar_of(end.toDouble(), dt), steps, base))) {
+                                    scalar_of(end.toDouble(), dt), steps, base, vendor::stream()))) {
                 return out;
             }
         }
@@ -138,7 +138,7 @@ Tensor eye_kernel(int64_t n, int64_t m, DType dtype, std::optional<Device> devic
             Tensor out = alloc_device({n, cols}, dt, device);
             if (n == 0 || cols == 0) return out;
             TensorView out_v(out);
-            if (ok(topsatenEye(out_v, static_cast<int32_t>(n), static_cast<int32_t>(cols)))) {
+            if (ok(topsatenEye(out_v, static_cast<int32_t>(n), static_cast<int32_t>(cols), vendor::stream()))) {
                 return out;
             }
         }
@@ -158,7 +158,7 @@ Tensor tril_kernel(const Tensor& self, int64_t diagonal) {
         Tensor in_c = ensure_dense(self);
         Tensor out = make_like_device(in_c, in_c.sizes().vec(), in_c.dtype());
         TensorView out_v(out), in_v(in_c);
-        if (ok(topsatenTril(out_v, in_v, diagonal))) return out;
+        if (ok(topsatenTril(out_v, in_v, diagonal, vendor::stream()))) return out;
     }
 #endif
     return cpu_fallback::kernel<"tril", sig::tril>(self, diagonal);
@@ -170,7 +170,7 @@ Tensor triu_kernel(const Tensor& self, int64_t diagonal) {
         Tensor in_c = ensure_dense(self);
         Tensor out = make_like_device(in_c, in_c.sizes().vec(), in_c.dtype());
         TensorView out_v(out), in_v(in_c);
-        if (ok(topsatenTriu(out_v, in_v, diagonal))) return out;
+        if (ok(topsatenTriu(out_v, in_v, diagonal, vendor::stream()))) return out;
     }
 #endif
     return cpu_fallback::kernel<"triu", sig::triu>(self, diagonal);
@@ -183,7 +183,7 @@ Tensor& masked_scatter_kernel(Tensor& self, const Tensor& mask, const Tensor& so
         Tensor m_c = ensure_dense(mask);
         Tensor s_c = ensure_dense(source);
         TensorView self_v(self), m_v(m_c), s_v(s_c);
-        if (ok(topsatenMaskedScatter(self_v, self_v, m_v, s_v))) return self;
+        if (ok(topsatenMaskedScatter(self_v, self_v, m_v, s_v, vendor::stream()))) return self;
     }
 #endif
     return cpu_fallback::kernel<"masked_scatter_", sig::masked_scatter_>(self, mask, source);
@@ -199,7 +199,7 @@ Tensor index_add_kernel(const Tensor& self, int64_t dim, const Tensor& index,
         Tensor out = make_like_device(s_c, s_c.sizes().vec(), s_c.dtype());
         TensorView out_v(out), s_v(s_c), idx_v(idx_c), src_v(src_c);
         if (ok(topsatenIndexAdd(out_v, s_v, dim, idx_v, src_v,
-                                scalar_of(1.0, s_c.dtype())))) {
+                                scalar_of(1.0, s_c.dtype()), vendor::stream()))) {
             return out;
         }
     }
@@ -214,7 +214,7 @@ Tensor& index_fill_scalar_kernel(Tensor& self, int64_t dim, const Tensor& index,
         Tensor idx_c = is_gcu300() ? to_int32_index(index) : ensure_dense(index);
         TensorView self_v(self), idx_v(idx_c);
         if (ok(topsatenIndexFill(self_v, self_v, dim, idx_v,
-                                 scalar_of(value.toDouble(), self.dtype())))) {
+                                 scalar_of(value.toDouble(), self.dtype()), vendor::stream()))) {
             return self;
         }
     }
@@ -234,7 +234,7 @@ Tensor index_reduce_kernel(const Tensor& self, int64_t dim, const Tensor& index,
         Tensor out = make_like_device(s_c, s_c.sizes().vec(), s_c.dtype());
         TensorView out_v(out), s_v(s_c), idx_v(idx_c), src_v(src_c);
         if (ok(topsatenIndexReduce(out_v, s_v, dim, idx_v, src_v, reduce.c_str(),
-                                   include_self))) {
+                                   include_self, vendor::stream()))) {
             return out;
         }
     }
@@ -252,7 +252,7 @@ Tensor scatter_add_kernel(const Tensor& self, int64_t dim, const Tensor& index,
         Tensor idx_c = is_gcu300() ? to_int32_index(index) : ensure_dense(index);
         Tensor out = make_like_device(s_c, s_c.sizes().vec(), s_c.dtype());
         TensorView out_v(out), s_v(s_c), idx_v(idx_c), src_v(src_c);
-        if (ok(topsatenScatterAdd(out_v, s_v, dim, idx_v, src_v))) return out;
+        if (ok(topsatenScatterAdd(out_v, s_v, dim, idx_v, src_v, vendor::stream()))) return out;
     }
 #endif
     return cpu_fallback::kernel<"scatter_add", sig::scatter_add>(self, dim, index, src);
@@ -269,7 +269,7 @@ Tensor scatter_reduce_kernel(const Tensor& self, int64_t dim, const Tensor& inde
         Tensor out = make_like_device(s_c, s_c.sizes().vec(), s_c.dtype());
         TensorView out_v(out), s_v(s_c), idx_v(idx_c), src_v(src_c);
         if (ok(topsatenScatterReduce(out_v, s_v, dim, idx_v, src_v, reduce.c_str(),
-                                     include_self))) {
+                                     include_self, vendor::stream()))) {
             return out;
         }
     }
@@ -288,7 +288,7 @@ Tensor argsort_stable_kernel(const Tensor& self, bool stable, int64_t dim, bool 
             const DType idx_dt = is_gcu300() ? ScalarType::Int32 : ScalarType::Int64;
             Tensor idx = make_like_device(in_c, in_c.sizes().vec(), idx_dt);
             TensorView s_v(sorted), i_v(idx), in_v(in_c);
-            if (ok(topsatenSort(s_v, i_v, in_v, stable, static_cast<int32_t>(d), descending))) {
+            if (ok(topsatenSort(s_v, i_v, in_v, stable, static_cast<int32_t>(d), descending, vendor::stream()))) {
                 return is_gcu300() ? to_int64_index(idx) : idx;
             }
         }
@@ -329,7 +329,7 @@ Tensor repeat_interleave_int_kernel(const Tensor& self, int64_t repeats,
         }
         Tensor out = make_like_device(in_c, out_sizes, in_c.dtype());
         TensorView out_v(out), in_v(in_c);
-        if (ok(topsatenRepeatInterleave(out_v, in_v, repeats, dim_s, out_s))) return out;
+        if (ok(topsatenRepeatInterleave(out_v, in_v, repeats, dim_s, out_s, vendor::stream()))) return out;
     }
 #endif
     return cpu_fallback::kernel<"repeat_interleave.self_int",
@@ -347,7 +347,7 @@ Tensor bucketize_tensor_kernel(const Tensor& self, const Tensor& boundaries,
         const DType out_dt = (out_int32 || narrow) ? ScalarType::Int32 : ScalarType::Int64;
         Tensor out = make_like_device(s_c, s_c.sizes().vec(), out_dt);
         TensorView out_v(out), s_v(s_c), b_v(b_c);
-        if (ok(topsatenBucketize(out_v, s_v, b_v, out_int32 || narrow, right))) {
+        if (ok(topsatenBucketize(out_v, s_v, b_v, out_int32 || narrow, right, vendor::stream()))) {
             return narrow ? to_int64_index(out) : out;
         }
     }
@@ -369,7 +369,7 @@ Tensor isin_tensor_tensor_kernel(const Tensor& elements, const Tensor& test_elem
         }
         Tensor out = make_like_device(e_c, e_c.sizes().vec(), ScalarType::Bool);
         TensorView out_v(out), e_v(e_c), t_v(t_c);
-        if (ok(topsatenIsin(out_v, e_v, t_v, assume_unique, invert))) return out;
+        if (ok(topsatenIsin(out_v, e_v, t_v, assume_unique, invert, vendor::stream()))) return out;
     }
 #endif
     return cpu_fallback::kernel<"isin.Tensor_Tensor", sig::isin__Tensor_Tensor>(
@@ -385,7 +385,7 @@ Tensor isin_tensor_scalar_kernel(const Tensor& elements, const Scalar& test_elem
         Tensor out = make_like_device(e_c, e_c.sizes().vec(), ScalarType::Bool);
         TensorView out_v(out), e_v(e_c);
         if (ok(topsatenIsin(out_v, e_v, scalar_of(test_element.toDouble(), e_c.dtype()),
-                            assume_unique, invert))) {
+                            assume_unique, invert, vendor::stream()))) {
             return out;
         }
     }
@@ -402,7 +402,7 @@ Tensor histc_kernel(const Tensor& self, int64_t bins, const Scalar& min, const S
         TensorView out_v(out), in_v(in_c);
         if (ok(topsatenHistc(out_v, in_v, bins,
                              scalar_of(min.toDouble(), in_c.dtype()),
-                             scalar_of(max.toDouble(), in_c.dtype())))) {
+                             scalar_of(max.toDouble(), in_c.dtype()), vendor::stream()))) {
             return out;
         }
     }

@@ -64,7 +64,7 @@ std::tuple<Tensor, Tensor> linalg_qr_kernel(const Tensor& A, const std::string& 
         auto outs = std::forward_as_tuple(
             static_cast<topsatenTensor&>(q_v),
             static_cast<topsatenTensor&>(r_v));
-        if (ok(topsatenLinalgQr(outs, a_v, mode.c_str()))) {
+        if (ok(topsatenLinalgQr(outs, a_v, mode.c_str(), vendor::stream()))) {
             return std::make_tuple(Q, R);
         }
     }
@@ -87,7 +87,7 @@ std::tuple<Tensor, Tensor, Tensor> linalg_lu_factor_ex_kernel(
         Tensor pivots = make_like_device(a_c, piv_sizes, ScalarType::Int32);
         Tensor info = make_like_device(a_c, batch, ScalarType::Int32);
         TensorView lu_v(LU), piv_v(pivots), info_v(info), a_v(a_c);
-        if (ok(topsatenLinalgLuFactorEx(lu_v, piv_v, info_v, a_v, pivot, check_errors))) {
+        if (ok(topsatenLinalgLuFactorEx(lu_v, piv_v, info_v, a_v, pivot, check_errors, vendor::stream()))) {
             return std::make_tuple(LU, pivots, info);
         }
     }
@@ -105,7 +105,7 @@ Tensor linalg_lu_solve_kernel(const Tensor& LU, const Tensor& pivots, const Tens
         Tensor b_c = ensure_dense(B);
         Tensor out = make_like_device(b_c, b_c.sizes().vec(), b_c.dtype());
         TensorView out_v(out), lu_v(lu_c), piv_v(piv_c), b_v(b_c);
-        if (ok(topsatenLinalgLuSolve(out_v, lu_v, piv_v, b_v, left, adjoint))) return out;
+        if (ok(topsatenLinalgLuSolve(out_v, lu_v, piv_v, b_v, left, adjoint, vendor::stream()))) return out;
     }
 #endif
     return cpu_fallback::kernel<"linalg_lu_solve", sig::linalg_lu_solve>(
@@ -128,7 +128,7 @@ std::tuple<Tensor, Tensor, Tensor, Tensor> linalg_solve_ex_kernel(
         Tensor info = make_like_device(a_c, batch, ScalarType::Int32);
         TensorView out_v(out), lu_v(LU), piv_v(pivots), info_v(info), a_v(a_c), b_v(b_c);
         if (ok(topsatenLinalgSolveEx_(out_v, lu_v, piv_v, info_v, a_v, b_v,
-                                      left, check_errors))) {
+                                      left, check_errors, vendor::stream()))) {
             return std::make_tuple(out, LU, pivots, info);
         }
     }
@@ -143,7 +143,7 @@ Tensor cholesky_kernel(const Tensor& self, bool upper) {
         Tensor in_c = ensure_dense(self);
         Tensor out = make_like_device(in_c, in_c.sizes().vec(), in_c.dtype());
         TensorView out_v(out), in_v(in_c);
-        if (ok(topsatenCholesky(out_v, in_v, upper))) return out;
+        if (ok(topsatenCholesky(out_v, in_v, upper, vendor::stream()))) return out;
     }
 #endif
     return cpu_fallback::kernel<"cholesky", sig::cholesky>(self, upper);
@@ -171,7 +171,7 @@ std::tuple<Tensor, Tensor> lstm_cell_kernel(
             wih_v(wih_c), whh_v(whh_c), bih_v(bih_c), bhh_v(bhh_c);
         std::vector<topsatenTensor> outs{hy_v.tensor, cy_v.tensor};
         std::vector<topsatenTensor> hidden{hx_v.tensor, cx_v.tensor};
-        if (ok(topsatenLstmCell(outs, in_v, hidden, wih_v, whh_v, bih_v, bhh_v))) {
+        if (ok(topsatenLstmCell(outs, in_v, hidden, wih_v, whh_v, bih_v, bhh_v, vendor::stream()))) {
             return std::make_tuple(hy, cy);
         }
     }
@@ -195,7 +195,7 @@ Tensor upsample_bilinear2d_aa_kernel(const Tensor& self,
         TensorView out_v(out), in_v(in_c);
         if (ok(topsatenUpsampleBilinear2dAa(out_v, in_v, size_of(output_size),
                                             align_corners, opt_scale_c(scales_h),
-                                            opt_scale_c(scales_w)))) {
+                                            opt_scale_c(scales_w), vendor::stream()))) {
             return out;
         }
     }
@@ -218,7 +218,7 @@ Tensor upsample_bicubic2d_aa_kernel(const Tensor& self,
         TensorView out_v(out), in_v(in_c);
         if (ok(topsatenUpsampleBicubic2dAa(out_v, in_v, size_of(output_size),
                                            align_corners, opt_scale_c(scales_h),
-                                           opt_scale_c(scales_w)))) {
+                                           opt_scale_c(scales_w), vendor::stream()))) {
             return out;
         }
     }
@@ -238,7 +238,7 @@ Tensor upsample_nearest_exact1d_kernel(const Tensor& self,
             in_c, {in_c.sizes()[0], in_c.sizes()[1], output_size[0]}, in_c.dtype());
         TensorView out_v(out), in_v(in_c);
         if (ok(topsatenUpsampleNearestExact1d(out_v, in_v, size_of(output_size),
-                                              opt_scale_c(scales)))) {
+                                              opt_scale_c(scales), vendor::stream()))) {
             return out;
         }
     }
@@ -260,7 +260,7 @@ Tensor upsample_nearest_exact2d_kernel(const Tensor& self,
             in_c.dtype());
         TensorView out_v(out), in_v(in_c);
         if (ok(topsatenUpsampleNearestExact2d(out_v, in_v, size_of(output_size),
-                                              opt_scale_c(scales_h), opt_scale_c(scales_w)))) {
+                                              opt_scale_c(scales_h), opt_scale_c(scales_w), vendor::stream()))) {
             return out;
         }
     }
@@ -284,7 +284,7 @@ Tensor upsample_nearest_exact3d_kernel(const Tensor& self,
         TensorView out_v(out), in_v(in_c);
         if (ok(topsatenUpsampleNearestExact3d(out_v, in_v, size_of(output_size),
                                               opt_scale_c(scales_d), opt_scale_c(scales_h),
-                                              opt_scale_c(scales_w)))) {
+                                              opt_scale_c(scales_w), vendor::stream()))) {
             return out;
         }
     }
@@ -302,7 +302,7 @@ Tensor add_relu_tensor_kernel(const Tensor& self, const Tensor& other, const Sca
         const auto shape = broadcast_sizes(a_c.sizes().vec(), b_c.sizes().vec());
         Tensor out = make_like_device(a_c, shape, a_c.dtype());
         TensorView out_v(out), a_v(a_c), b_v(b_c);
-        if (ok(topsatenAddRelu(out_v, a_v, b_v, scalar_of(alpha.toDouble(), out.dtype())))) {
+        if (ok(topsatenAddRelu(out_v, a_v, b_v, scalar_of(alpha.toDouble(), out.dtype()), vendor::stream()))) {
             return out;
         }
     }
@@ -318,7 +318,7 @@ Tensor& add_relu_inplace_tensor_kernel(Tensor& self, const Tensor& other,
         self.is_contiguous()) {
         Tensor b_c = ensure_dense(other);
         TensorView a_v(self), b_v(b_c);
-        if (ok(topsatenAddRelu(a_v, a_v, b_v, scalar_of(alpha.toDouble(), self.dtype())))) {
+        if (ok(topsatenAddRelu(a_v, a_v, b_v, scalar_of(alpha.toDouble(), self.dtype()), vendor::stream()))) {
             return self;
         }
     }
@@ -343,7 +343,7 @@ std::tuple<Tensor, Tensor> weight_norm_interface_kernel(
         Tensor w = make_like_device(v_c, v_c.sizes().vec(), v_c.dtype());
         Tensor norm = make_like_device(g_c, g_c.sizes().vec(), g_c.dtype());
         TensorView w_v(w), n_v(norm), v_v(v_c), g_v(g_c);
-        if (ok(topsatenWeightNormInterface(w_v, n_v, v_v, g_v, static_cast<int>(dim)))) {
+        if (ok(topsatenWeightNormInterface(w_v, n_v, v_v, g_v, static_cast<int>(dim), vendor::stream()))) {
             return std::make_tuple(w, norm);
         }
     }
@@ -360,7 +360,7 @@ Tensor igammac_kernel(const Tensor& self, const Tensor& other) {
         const auto shape = broadcast_sizes(a_c.sizes().vec(), b_c.sizes().vec());
         Tensor out = make_like_device(a_c, shape, a_c.dtype());
         TensorView out_v(out), a_v(a_c), b_v(b_c);
-        if (ok(topsatenIgammac(out_v, a_v, b_v))) return out;
+        if (ok(topsatenIgammac(out_v, a_v, b_v, vendor::stream()))) return out;
     }
 #endif
     return cpu_fallback::kernel<"igammac", sig::igammac>(self, other);
@@ -373,7 +373,7 @@ std::tuple<Tensor, Tensor> frexp_kernel(const Tensor& self) {
         Tensor mantissa = make_like_device(in_c, in_c.sizes().vec(), in_c.dtype());
         Tensor exponent = make_like_device(in_c, in_c.sizes().vec(), ScalarType::Int32);
         TensorView m_v(mantissa), e_v(exponent), in_v(in_c);
-        if (ok(topsatenFrexp(m_v, e_v, in_v))) return std::make_tuple(mantissa, exponent);
+        if (ok(topsatenFrexp(m_v, e_v, in_v, vendor::stream()))) return std::make_tuple(mantissa, exponent);
     }
 #endif
     return cpu_fallback::kernel<"frexp.Tensor", sig::frexp__Tensor>(self);
@@ -385,7 +385,7 @@ Tensor angle_kernel(const Tensor& self) {
         Tensor in_c = ensure_dense(self);
         Tensor out = make_like_device(in_c, in_c.sizes().vec(), in_c.dtype());
         TensorView out_v(out), in_v(in_c);
-        if (ok(topsatenAngle(out_v, in_v))) return out;
+        if (ok(topsatenAngle(out_v, in_v, vendor::stream()))) return out;
     }
 #endif
     return cpu_fallback::kernel<"angle", sig::angle>(self);

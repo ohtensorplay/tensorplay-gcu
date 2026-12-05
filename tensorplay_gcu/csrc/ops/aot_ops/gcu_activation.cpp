@@ -30,7 +30,7 @@ Tensor& relu_inplace_kernel(Tensor& self) {
 #if !defined(TP_GCU_SIMULATION)
     if (direct_launches_enabled() && supported(self) && self.is_contiguous()) {
         TensorView v(self);
-        if (ok(topsatenRelu(v, v, static_cast<topsStream_t>(nullptr)))) return self;
+        if (ok(topsatenRelu(v, v, vendor::stream()))) return self;
     }
 #endif
     Tensor out = self.clone();
@@ -43,7 +43,7 @@ Tensor& hardswish_inplace_kernel(Tensor& self) {
 #if !defined(TP_GCU_SIMULATION)
     if (direct_launches_enabled() && supported(self) && self.is_contiguous()) {
         TensorView v(self);
-        if (ok(topsatenHardswish(v, v))) return self;
+        if (ok(topsatenHardswish(v, v, vendor::stream()))) return self;
     }
 #endif
     Tensor out = self.clone();
@@ -59,7 +59,7 @@ Tensor hardtanh_kernel(const Tensor& self, const Scalar& min_val, const Scalar& 
         Tensor out = make_like_device(in_c, in_c.sizes().vec(), in_c.dtype());
         TensorView out_v(out), in_v(in_c);
         if (ok(topsatenHardtanh(out_v, in_v, scalar_of(min_val.toDouble(), in_c.dtype()),
-                                scalar_of(max_val.toDouble(), in_c.dtype())))) {
+                                scalar_of(max_val.toDouble(), in_c.dtype()), vendor::stream()))) {
             return out;
         }
     }
@@ -72,7 +72,7 @@ Tensor& hardtanh_inplace_kernel(Tensor& self, const Scalar& min_val, const Scala
     if (direct_launches_enabled() && supported(self) && self.is_contiguous()) {
         TensorView v(self);
         if (ok(topsatenHardtanh(v, v, scalar_of(min_val.toDouble(), self.dtype()),
-                                scalar_of(max_val.toDouble(), self.dtype())))) {
+                                scalar_of(max_val.toDouble(), self.dtype()), vendor::stream()))) {
             return self;
         }
     }
@@ -88,7 +88,7 @@ Tensor hardshrink_kernel(const Tensor& self, const Scalar& lambd) {
         Tensor in_c = ensure_dense(self);
         Tensor out = make_like_device(in_c, in_c.sizes().vec(), in_c.dtype());
         TensorView out_v(out), in_v(in_c);
-        if (ok(topsatenHardshrink(out_v, in_v, scalar_of(lambd.toDouble(), in_c.dtype())))) {
+        if (ok(topsatenHardshrink(out_v, in_v, scalar_of(lambd.toDouble(), in_c.dtype()), vendor::stream()))) {
             return out;
         }
     }
@@ -104,7 +104,7 @@ Tensor threshold_kernel(const Tensor& self, const Scalar& threshold, const Scala
         TensorView out_v(out), in_v(in_c);
         if (ok(topsatenThreshold(out_v, in_v,
                                  scalar_of(threshold.toDouble(), in_c.dtype()),
-                                 scalar_of(value.toDouble(), in_c.dtype())))) {
+                                 scalar_of(value.toDouble(), in_c.dtype()), vendor::stream()))) {
             return out;
         }
     }
@@ -120,7 +120,7 @@ Tensor logit_kernel(const Tensor& self, const std::optional<Scalar>& eps) {
         TensorView out_v(out), in_v(in_c);
         topsatenScalar_t eps_s{TOPSATEN_DATA_NONE, {}};
         if (eps.has_value()) eps_s = scalar_of(eps->toDouble(), in_c.dtype());
-        if (ok(topsatenLogit(out_v, in_v, eps_s))) return out;
+        if (ok(topsatenLogit(out_v, in_v, eps_s, vendor::stream()))) return out;
     }
 #endif
     return cpu_fallback::kernel<"logit", sig::logit>(self, eps);
@@ -132,7 +132,7 @@ Tensor& logit_inplace_kernel(Tensor& self, const std::optional<Scalar>& eps) {
         TensorView v(self);
         topsatenScalar_t eps_s{TOPSATEN_DATA_NONE, {}};
         if (eps.has_value()) eps_s = scalar_of(eps->toDouble(), self.dtype());
-        if (ok(topsatenLogit(v, v, eps_s))) return self;
+        if (ok(topsatenLogit(v, v, eps_s, vendor::stream()))) return self;
     }
 #endif
     Tensor out = logit_kernel(self, eps);
@@ -150,7 +150,7 @@ Tensor glu_kernel(const Tensor& self, int64_t dim) {
             Tensor in_c = ensure_dense(self);
             Tensor out = make_like_device(in_c, out_sizes, in_c.dtype());
             TensorView out_v(out), in_v(in_c);
-            if (ok(topsatenGlu(out_v, in_v, static_cast<int32_t>(d)))) return out;
+            if (ok(topsatenGlu(out_v, in_v, static_cast<int32_t>(d), vendor::stream()))) return out;
         }
     }
 #endif
@@ -164,7 +164,7 @@ Tensor prelu_kernel(const Tensor& self, const Tensor& weight) {
         Tensor w_c = ensure_dense(weight);
         Tensor out = make_like_device(in_c, in_c.sizes().vec(), in_c.dtype());
         TensorView out_v(out), in_v(in_c), w_v(w_c);
-        if (ok(topsatenPreluKernel(out_v, in_v, w_v))) return out;
+        if (ok(topsatenPreluKernel(out_v, in_v, w_v, vendor::stream()))) return out;
     }
 #endif
     return cpu_fallback::kernel<"_prelu_kernel", sig::_prelu_kernel>(self, weight);
@@ -180,7 +180,7 @@ std::tuple<Tensor, Tensor> log_sigmoid_forward_kernel(const Tensor& self) {
         auto outs = std::forward_as_tuple(
             static_cast<topsatenTensor&>(out_v),
             static_cast<topsatenTensor&>(buf_v));
-        if (ok(topsatenLogSigmoidForward(outs, in_v))) {
+        if (ok(topsatenLogSigmoidForward(outs, in_v, vendor::stream()))) {
             return std::make_tuple(out, buf);
         }
     }
@@ -196,7 +196,7 @@ Tensor gelu_backward_kernel(const Tensor& grad_output, const Tensor& self,
         Tensor in_c = ensure_dense(self);
         Tensor gi = make_like_device(in_c, in_c.sizes().vec(), in_c.dtype());
         TensorView gi_v(gi), go_v(go_c), in_v(in_c);
-        if (ok(topsatenGeluBackward(gi_v, go_v, in_v, approximate.c_str()))) return gi;
+        if (ok(topsatenGeluBackward(gi_v, go_v, in_v, approximate.c_str(), vendor::stream()))) return gi;
     }
 #endif
     return cpu_fallback::kernel<"gelu_backward", sig::gelu_backward>(
@@ -210,7 +210,7 @@ Tensor silu_backward_kernel(const Tensor& grad_output, const Tensor& self) {
         Tensor in_c = ensure_dense(self);
         Tensor gi = make_like_device(in_c, in_c.sizes().vec(), in_c.dtype());
         TensorView gi_v(gi), go_v(go_c), in_v(in_c);
-        if (ok(topsatenSiluBackward(gi_v, go_v, in_v))) return gi;
+        if (ok(topsatenSiluBackward(gi_v, go_v, in_v, vendor::stream()))) return gi;
     }
 #endif
     return cpu_fallback::kernel<"silu_backward", sig::silu_backward>(grad_output, self);
@@ -223,7 +223,7 @@ Tensor sigmoid_backward_kernel(const Tensor& grad_output, const Tensor& output) 
         Tensor out_c = ensure_dense(output);
         Tensor gi = make_like_device(out_c, out_c.sizes().vec(), out_c.dtype());
         TensorView gi_v(gi), go_v(go_c), out_v(out_c);
-        if (ok(topsatenSigmoidBackward(gi_v, go_v, out_v))) return gi;
+        if (ok(topsatenSigmoidBackward(gi_v, go_v, out_v, vendor::stream()))) return gi;
     }
 #endif
     return cpu_fallback::kernel<"sigmoid_backward", sig::sigmoid_backward>(
@@ -237,7 +237,7 @@ Tensor tanh_backward_kernel(const Tensor& grad_output, const Tensor& output) {
         Tensor out_c = ensure_dense(output);
         Tensor gi = make_like_device(out_c, out_c.sizes().vec(), out_c.dtype());
         TensorView gi_v(gi), go_v(go_c), out_v(out_c);
-        if (ok(topsatenTanhBackward(gi_v, go_v, out_v))) return gi;
+        if (ok(topsatenTanhBackward(gi_v, go_v, out_v, vendor::stream()))) return gi;
     }
 #endif
     return cpu_fallback::kernel<"tanh_backward", sig::tanh_backward>(grad_output, output);
@@ -256,7 +256,7 @@ Tensor elu_backward_kernel(const Tensor& grad_output, const Scalar& alpha,
                                    scalar_of(alpha.toDouble(), sr_c.dtype()),
                                    scalar_of(scale.toDouble(), sr_c.dtype()),
                                    scalar_of(input_scale.toDouble(), sr_c.dtype()),
-                                   is_result, sr_v))) {
+                                   is_result, sr_v, vendor::stream()))) {
             return gi;
         }
     }
@@ -274,7 +274,7 @@ Tensor softmax_backward_kernel(const Tensor& grad_output, const Tensor& output,
         Tensor out_c = ensure_dense(output);
         Tensor gi = make_like_device(out_c, out_c.sizes().vec(), out_dt);
         TensorView gi_v(gi), go_v(go_c), out_v(out_c);
-        if (ok(topsatenSoftmaxBackwardData(gi_v, go_v, out_v, dim, dtype_of(out_dt)))) {
+        if (ok(topsatenSoftmaxBackwardData(gi_v, go_v, out_v, dim, dtype_of(out_dt), vendor::stream()))) {
             return gi;
         }
     }
@@ -292,7 +292,7 @@ Tensor log_softmax_backward_kernel(const Tensor& grad_output, const Tensor& outp
         Tensor out_c = ensure_dense(output);
         Tensor gi = make_like_device(out_c, out_c.sizes().vec(), out_dt);
         TensorView gi_v(gi), go_v(go_c), out_v(out_c);
-        if (ok(topsatenLogSoftmaxBackwardData(gi_v, go_v, out_v, dim, dtype_of(out_dt)))) {
+        if (ok(topsatenLogSoftmaxBackwardData(gi_v, go_v, out_v, dim, dtype_of(out_dt), vendor::stream()))) {
             return gi;
         }
     }

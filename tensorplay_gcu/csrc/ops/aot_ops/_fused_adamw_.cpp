@@ -117,7 +117,7 @@ void fused_adamw_kernel(
             p_v.views, g_v.views, m_v.views, v_v.views, mv_v.views);
         if (ok(topsatenFusedAdamw(outs, p_v.views, g_v.views, m_v.views, v_v.views,
                                   mv_v.views, st_v.views, lr, beta1, beta2,
-                                  weight_decay, eps, amsgrad, maximize, gs_v, fi_v))) {
+                                  weight_decay, eps, amsgrad, maximize, gs_v, fi_v, vendor::stream()))) {
             note_device_launch();
             return;
         }
@@ -151,7 +151,7 @@ void fused_adamw_tensor_lr_kernel(
             p_v.views, g_v.views, m_v.views, v_v.views, mv_v.views);
         if (ok(topsatenFusedAdamw(outs, p_v.views, g_v.views, m_v.views, v_v.views,
                                   mv_v.views, st_v.views, lr_v, beta1, beta2,
-                                  weight_decay, eps, amsgrad, maximize, gs_v, fi_v))) {
+                                  weight_decay, eps, amsgrad, maximize, gs_v, fi_v, vendor::stream()))) {
             note_device_launch();
             return;
         }

@@ -90,6 +90,8 @@ def _bind(lib: ctypes.CDLL) -> None:
     lib.tp_gcu_stream_create.restype = ctypes.c_void_p
     lib.tp_gcu_stream_destroy.argtypes = [ctypes.c_void_p]
     lib.tp_gcu_stream_synchronize.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    lib.tp_gcu_stream_query.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    lib.tp_gcu_stream_query.restype = ctypes.c_int
     lib.tp_gcu_stream_wait_event.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int]
     lib.tp_gcu_set_current_stream.argtypes = [ctypes.c_void_p, ctypes.c_int]
     lib.tp_gcu_set_current_stream.restype = ctypes.c_void_p
@@ -97,11 +99,21 @@ def _bind(lib: ctypes.CDLL) -> None:
     lib.tp_gcu_stream_current.restype = ctypes.c_void_p
     lib.tp_gcu_event_create.argtypes = [ctypes.c_int]
     lib.tp_gcu_event_create.restype = ctypes.c_void_p
+    lib.tp_gcu_event_create_with_flags.argtypes = [ctypes.c_int, ctypes.c_int]
+    lib.tp_gcu_event_create_with_flags.restype = ctypes.c_void_p
     lib.tp_gcu_event_record.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    lib.tp_gcu_event_record_on_stream.argtypes = [
+        ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int,
+    ]
+    lib.tp_gcu_event_query.argtypes = [ctypes.c_void_p]
+    lib.tp_gcu_event_query.restype = ctypes.c_int
     lib.tp_gcu_event_synchronize.argtypes = [ctypes.c_void_p]
     lib.tp_gcu_event_elapsed.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
     lib.tp_gcu_event_elapsed.restype = ctypes.c_float
     lib.tp_gcu_event_destroy.argtypes = [ctypes.c_void_p]
+    lib.tp_gcu_record_stream.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int]
+    lib.tp_gcu_is_pinned_ptr.argtypes = [ctypes.c_void_p]
+    lib.tp_gcu_is_pinned_ptr.restype = ctypes.c_int
     lib.tp_gcu_is_capturing.restype = ctypes.c_int
     lib.tp_gcu_graph_pool_create.restype = ctypes.c_void_p
     lib.tp_gcu_graph_create.restype = ctypes.c_void_p
@@ -168,7 +180,9 @@ def load(verbose: bool = False) -> None:
 
         _runtime.init()
         tp.utils.rename_privateuse1_backend("gcu")
-        tp.utils.generate_methods_for_privateuse1_backend()
+        from .gcu import overrides as _overrides
+
+        _overrides.apply_overrides()
         from . import gcu as gcu_module
 
         gcu_module._build_generators()

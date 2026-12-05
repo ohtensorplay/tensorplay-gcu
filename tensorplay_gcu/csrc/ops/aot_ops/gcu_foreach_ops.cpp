@@ -81,7 +81,7 @@ void amp_foreach_unscale_kernel(std::vector<Tensor> self, Tensor& found_inf,
         ListViews self_v(self, true);
         TensorView fi_v(found_inf), is_v(inv_scale);
         if (ok(topsatenAmpForeachNonFiniteCheckAndUnscale(self_v.views, fi_v,
-                                                          self_v.views, is_v))) {
+                                                          self_v.views, is_v, vendor::stream()))) {
             note_device_launch();
             return;
         }
@@ -100,7 +100,7 @@ Tensor& amp_update_scale_kernel(Tensor& self, Tensor& growth_tracker,
         supported(found_inf)) {
         TensorView s_v(self), gt_v(growth_tracker), fi_v(found_inf);
         if (ok(topsatenAmpUpdateScale(s_v, s_v, gt_v, fi_v, growth_factor,
-                                      backoff_factor, growth_interval))) {
+                                      backoff_factor, growth_interval, vendor::stream()))) {
             note_device_launch();
             return self;
         }
@@ -117,14 +117,14 @@ Tensor& amp_update_scale_kernel(Tensor& self, Tensor& growth_tracker,
         if (direct_launches_enabled() && list_ok(self)) {                                \
             auto out = alloc_like_list(self);                                            \
             ListViews out_v(out, true), in_v(self, false);                               \
-            if (ok(TOPSATEN_FN(out_v.views, in_v.views))) return out;                    \
+            if (ok(TOPSATEN_FN(out_v.views, in_v.views, vendor::stream()))) return out;  \
         }                                                                                \
         return cpu_fallback::kernel<"_foreach_" #NAME, sig::_foreach_##NAME>(self);      \
     }                                                                                    \
     void foreach_##NAME##_inplace_kernel(std::vector<Tensor> self) {                     \
         if (direct_launches_enabled() && list_ok(self, true)) {                          \
             ListViews self_v(self, true);                                                \
-            if (ok(TOPSATEN_FN(self_v.views, self_v.views))) return;                     \
+            if (ok(TOPSATEN_FN(self_v.views, self_v.views, vendor::stream()))) return;   \
         }                                                                                \
         cpu_fallback::kernel<"_foreach_" #NAME "_", sig::_foreach_##NAME##_>(self);      \
     }
@@ -164,7 +164,8 @@ DEFINE_FOREACH_UNARY(sqrt, topsatenForeachSqrt)
             auto out = alloc_like_list(self);                                            \
             ListViews out_v(out, true), in_v(self, false);                               \
             if (ok(TOPSATEN_FN(out_v.views, in_v.views,                                  \
-                               scalar_of(scalar.toDouble(), self[0].dtype())))) {        \
+                               scalar_of(scalar.toDouble(), self[0].dtype()),            \
+                               vendor::stream()))) {                                     \
                 return out;                                                              \
             }                                                                            \
         }                                                                                \
@@ -176,7 +177,8 @@ DEFINE_FOREACH_UNARY(sqrt, topsatenForeachSqrt)
         if (direct_launches_enabled() && list_ok(self, true)) {                          \
             ListViews self_v(self, true);                                                \
             if (ok(TOPSATEN_FN(self_v.views, self_v.views,                               \
-                               scalar_of(scalar.toDouble(), self[0].dtype())))) return;  \
+                               scalar_of(scalar.toDouble(), self[0].dtype()),            \
+                               vendor::stream()))) return;                               \
         }                                                                                \
         cpu_fallback::kernel<"_foreach_" #NAME "_.Scalar",                               \
                              sig::_foreach_##NAME##___Scalar>(self, scalar);             \
@@ -189,7 +191,8 @@ DEFINE_FOREACH_UNARY(sqrt, topsatenForeachSqrt)
             auto out = alloc_like_list(self);                                            \
             ListViews out_v(out, true), a_v(self, false), b_v(other, false);             \
             if (ok(TOPSATEN_FN(out_v.views, a_v.views, b_v.views,                        \
-                               scalar_of(alpha.toDouble(), self[0].dtype())))) {         \
+                               scalar_of(alpha.toDouble(), self[0].dtype()),             \
+                               vendor::stream()))) {                                     \
                 return out;                                                              \
             }                                                                            \
         }                                                                                \
@@ -203,7 +206,8 @@ DEFINE_FOREACH_UNARY(sqrt, topsatenForeachSqrt)
             self.size() == other.size()) {                                               \
             ListViews a_v(self, true), b_v(other, false);                                \
             if (ok(TOPSATEN_FN(a_v.views, a_v.views, b_v.views,                          \
-                               scalar_of(alpha.toDouble(), self[0].dtype())))) return;   \
+                               scalar_of(alpha.toDouble(), self[0].dtype()),             \
+                               vendor::stream()))) return;                               \
         }                                                                                \
         cpu_fallback::kernel<"_foreach_" #NAME "_.List",                                 \
                              sig::_foreach_##NAME##___List>(self, other, alpha);         \
@@ -215,7 +219,9 @@ DEFINE_FOREACH_UNARY(sqrt, topsatenForeachSqrt)
             auto out = alloc_like_list(self);                                            \
             ListViews out_v(out, true), in_v(self, false);                               \
             auto sc = scalar_list_of(scalars, self);                                     \
-            if (ok(TOPSATEN_FN(out_v.views, in_v.views, sc))) return out;                \
+            if (ok(TOPSATEN_FN(out_v.views, in_v.views, sc, vendor::stream()))) {        \
+                return out;                                                              \
+            }                                                                            \
         }                                                                                \
         return cpu_fallback::kernel<"_foreach_" #NAME ".ScalarList",                     \
                                     sig::_foreach_##NAME##__ScalarList>(self, scalars);  \
@@ -226,7 +232,9 @@ DEFINE_FOREACH_UNARY(sqrt, topsatenForeachSqrt)
             self.size() == scalars.size()) {                                             \
             ListViews self_v(self, true);                                                \
             auto sc = scalar_list_of(scalars, self);                                     \
-            if (ok(TOPSATEN_FN(self_v.views, self_v.views, sc))) return;                 \
+            if (ok(TOPSATEN_FN(self_v.views, self_v.views, sc, vendor::stream()))) {     \
+                return;                                                                  \
+            }                                                                            \
         }                                                                                \
         cpu_fallback::kernel<"_foreach_" #NAME "_.ScalarList",                           \
                              sig::_foreach_##NAME##___ScalarList>(self, scalars);        \
@@ -281,7 +289,8 @@ DEFINE_FOREACH_ALPHA_BINARY(sub, topsatenForeachSub)
             auto out = alloc_like_list(self);                                            \
             ListViews out_v(out, true), in_v(self, false);                               \
             if (ok(TOPSATEN_FN(out_v.views, in_v.views,                                  \
-                               scalar_of(scalar.toDouble(), self[0].dtype())))) {        \
+                               scalar_of(scalar.toDouble(), self[0].dtype()),            \
+                               vendor::stream()))) {                                     \
                 return out;                                                              \
             }                                                                            \
         }                                                                                \
@@ -293,7 +302,8 @@ DEFINE_FOREACH_ALPHA_BINARY(sub, topsatenForeachSub)
         if (direct_launches_enabled() && list_ok(self, true)) {                          \
             ListViews self_v(self, true);                                                \
             if (ok(TOPSATEN_FN(self_v.views, self_v.views,                               \
-                               scalar_of(scalar.toDouble(), self[0].dtype())))) return;  \
+                               scalar_of(scalar.toDouble(), self[0].dtype()),            \
+                               vendor::stream()))) return;                               \
         }                                                                                \
         cpu_fallback::kernel<"_foreach_" #NAME "_.Scalar",                               \
                              sig::_foreach_##NAME##___Scalar>(self, scalar);             \
@@ -304,7 +314,9 @@ DEFINE_FOREACH_ALPHA_BINARY(sub, topsatenForeachSub)
             self.size() == other.size()) {                                               \
             auto out = alloc_like_list(self);                                            \
             ListViews out_v(out, true), a_v(self, false), b_v(other, false);             \
-            if (ok(TOPSATEN_FN(out_v.views, a_v.views, b_v.views))) return out;          \
+            if (ok(TOPSATEN_FN(out_v.views, a_v.views, b_v.views, vendor::stream()))) {  \
+                return out;                                                              \
+            }                                                                            \
         }                                                                                \
         return cpu_fallback::kernel<"_foreach_" #NAME ".List",                           \
                                     sig::_foreach_##NAME##__List>(self, other);          \
@@ -314,7 +326,9 @@ DEFINE_FOREACH_ALPHA_BINARY(sub, topsatenForeachSub)
         if (direct_launches_enabled() && list_ok(self, true) && list_ok(other) &&        \
             self.size() == other.size()) {                                               \
             ListViews a_v(self, true), b_v(other, false);                                \
-            if (ok(TOPSATEN_FN(a_v.views, a_v.views, b_v.views))) return;                \
+            if (ok(TOPSATEN_FN(a_v.views, a_v.views, b_v.views, vendor::stream()))) {    \
+                return;                                                                  \
+            }                                                                            \
         }                                                                                \
         cpu_fallback::kernel<"_foreach_" #NAME "_.List",                                 \
                              sig::_foreach_##NAME##___List>(self, other);                \
@@ -326,7 +340,9 @@ DEFINE_FOREACH_ALPHA_BINARY(sub, topsatenForeachSub)
             auto out = alloc_like_list(self);                                            \
             ListViews out_v(out, true), in_v(self, false);                               \
             auto sc = scalar_list_of(scalars, self);                                     \
-            if (ok(TOPSATEN_FN(out_v.views, in_v.views, sc))) return out;                \
+            if (ok(TOPSATEN_FN(out_v.views, in_v.views, sc, vendor::stream()))) {        \
+                return out;                                                              \
+            }                                                                            \
         }                                                                                \
         return cpu_fallback::kernel<"_foreach_" #NAME ".ScalarList",                     \
                                     sig::_foreach_##NAME##__ScalarList>(self, scalars);  \
@@ -337,7 +353,9 @@ DEFINE_FOREACH_ALPHA_BINARY(sub, topsatenForeachSub)
             self.size() == scalars.size()) {                                             \
             ListViews self_v(self, true);                                                \
             auto sc = scalar_list_of(scalars, self);                                     \
-            if (ok(TOPSATEN_FN(self_v.views, self_v.views, sc))) return;                 \
+            if (ok(TOPSATEN_FN(self_v.views, self_v.views, sc, vendor::stream()))) {     \
+                return;                                                                  \
+            }                                                                            \
         }                                                                                \
         cpu_fallback::kernel<"_foreach_" #NAME "_.ScalarList",                           \
                              sig::_foreach_##NAME##___ScalarList>(self, scalars);        \
@@ -395,7 +413,7 @@ std::vector<Tensor> foreach_addcmul_scalar_kernel(
         auto out = alloc_like_list(self);
         ListViews out_v(out, true), s_v(self, false), a_v(t1, false), b_v(t2, false);
         if (ok(topsatenForeachAddcmul(out_v.views, s_v.views, a_v.views, b_v.views,
-                                      scalar_of(value.toDouble(), self[0].dtype())))) {
+                                      scalar_of(value.toDouble(), self[0].dtype()), vendor::stream()))) {
             return out;
         }
     }
@@ -412,7 +430,7 @@ void foreach_addcmul_scalar_inplace_kernel(
         self.size() == t1.size() && self.size() == t2.size()) {
         ListViews s_v(self, true), a_v(t1, false), b_v(t2, false);
         if (ok(topsatenForeachAddcmul(s_v.views, s_v.views, a_v.views, b_v.views,
-                                      scalar_of(value.toDouble(), self[0].dtype())))) {
+                                      scalar_of(value.toDouble(), self[0].dtype()), vendor::stream()))) {
             return;
         }
     }
@@ -430,7 +448,7 @@ std::vector<Tensor> foreach_addcdiv_scalar_kernel(
         auto out = alloc_like_list(self);
         ListViews out_v(out, true), s_v(self, false), a_v(t1, false), b_v(t2, false);
         if (ok(topsatenForeachAddcdiv(out_v.views, s_v.views, a_v.views, b_v.views,
-                                      scalar_of(value.toDouble(), self[0].dtype())))) {
+                                      scalar_of(value.toDouble(), self[0].dtype()), vendor::stream()))) {
             return out;
         }
     }
@@ -447,7 +465,7 @@ void foreach_addcdiv_scalar_inplace_kernel(
         self.size() == t1.size() && self.size() == t2.size()) {
         ListViews s_v(self, true), a_v(t1, false), b_v(t2, false);
         if (ok(topsatenForeachAddcdiv(s_v.views, s_v.views, a_v.views, b_v.views,
-                                      scalar_of(value.toDouble(), self[0].dtype())))) {
+                                      scalar_of(value.toDouble(), self[0].dtype()), vendor::stream()))) {
             return;
         }
     }
@@ -465,7 +483,7 @@ std::vector<Tensor> foreach_lerp_scalar_kernel(
         auto out = alloc_like_list(self);
         ListViews out_v(out, true), s_v(self, false), e_v(end, false);
         if (ok(topsatenForeachLerp(out_v.views, s_v.views, e_v.views,
-                                   scalar_of(weight.toDouble(), self[0].dtype())))) {
+                                   scalar_of(weight.toDouble(), self[0].dtype()), vendor::stream()))) {
             return out;
         }
     }
@@ -481,7 +499,7 @@ void foreach_lerp_scalar_inplace_kernel(
         self.size() == end.size()) {
         ListViews s_v(self, true), e_v(end, false);
         if (ok(topsatenForeachLerp(s_v.views, s_v.views, e_v.views,
-                                   scalar_of(weight.toDouble(), self[0].dtype())))) {
+                                   scalar_of(weight.toDouble(), self[0].dtype()), vendor::stream()))) {
             return;
         }
     }
@@ -505,7 +523,7 @@ std::vector<Tensor> foreach_norm_scalar_kernel(
             dtype.has_value() ? dtype_of(*dtype) : TOPSATEN_DATA_NONE;
         if (ok(topsatenForeachNorm(out_v.views, in_v.views,
                                    scalar_of(ord.toDouble(), ScalarType::Float32),
-                                   dt_enum))) {
+                                   dt_enum, vendor::stream()))) {
             return out;
         }
     }

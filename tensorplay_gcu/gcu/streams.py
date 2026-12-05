@@ -8,27 +8,42 @@ import tensorplay as tp
 
 from .. import _library, runtime
 
-__all__ = ["Stream", "Event", "current_stream", "stream", "wait_event"]
+__all__ = ["Stream", "Event", "current_stream", "stream", "wait_event", "record_stream"]
 
 
 def _index(device=None) -> int:
     return runtime._index(device)
 
 
-class Event:
-    """A timestamp recorded on a device stream."""
+def _stream_handle(stream_obj, device_index: int) -> int | None:
+    if stream_obj is None:
+        return current_stream(device_index)
+    if isinstance(stream_obj, Stream):
+        return stream_obj.handle
+    if isinstance(stream_obj, int):
+        return stream_obj
+    raise TypeError(f"expected a GCU Stream, stream handle int, or None; got {type(stream_obj).__name__}")
 
-    def __init__(self, device=None) -> None:
-        self._handle = _library().tp_gcu_event_create(_index(device))
+
+class Event:
+    """A synchronization marker and optional timer recorded on a device stream."""
+
+    def __init__(self, device=None, *, enable_timing: bool = True) -> None:
+        self._device = _index(device)
+        self._enable_timing = bool(enable_timing)
+        self._handle = _library().tp_gcu_event_create_with_flags(
+            self._device, 1 if self._enable_timing else 0
+        )
         if not self._handle:
             raise RuntimeError("could not create a GCU event")
-        self._device = _index(device)
+
+    @property
+    def handle(self) -> int:
+        return self._handle
 
     def record(self, stream=None) -> None:
-        handle = stream.handle if isinstance(stream, Stream) else None
-        if handle is None:
-            handle = current_stream(self._device)
-        _library().tp_gcu_event_record(self._handle, self._device)
+        handle = _stream_handle(stream, self._device)
+        _library().tp_gcu_event_record_on_stream(self._handle, handle, self._device)
 
     def synchronize(self) -> None:
         _library().tp_gcu_event_synchronize(self._handle)
@@ -38,11 +53,12 @@ class Event:
         return float(_library().tp_gcu_event_elapsed(self._handle, other._handle))
 
     def query(self) -> bool:
-        return True
+        return bool(_library().tp_gcu_event_query(self._handle))
 
     def wait(self, stream=None) -> None:
-        if isinstance(stream, Stream):
-            stream.wait_event(self)
+        target_dev = stream._device if isinstance(stream, Stream) else self._device
+        handle = _stream_handle(stream, target_dev)
+        _library().tp_gcu_stream_wait_event(handle, self._handle, target_dev)
 
     def __del__(self) -> None:
         handle = getattr(self, "_handle", None)
@@ -75,7 +91,7 @@ class Stream:
         _library().tp_gcu_stream_wait_event(self._handle, event._handle, self._device)
 
     def wait_stream(self, other: "Stream") -> None:
-        event = Event(self._device)
+        event = Event(other._device, enable_timing=False)
         event.record(other)
         self.wait_event(event)
 
@@ -83,6 +99,9 @@ class Stream:
         event = event or Event(self._device)
         event.record(self)
         return event
+
+    def query(self) -> bool:
+        return bool(_library().tp_gcu_stream_query(self._handle, self._device))
 
     def synchronize(self) -> None:
         _library().tp_gcu_stream_synchronize(self._handle, self._device)
@@ -106,7 +125,7 @@ class Stream:
             self._handle = None
 
 
-def current_stream(device=None) -> int:
+def current_stream(device=None) -> int | None:
     return _library().tp_gcu_stream_current(_index(device))
 
 
@@ -120,6 +139,13 @@ def stream(stream_or_device=None):
 
 def wait_event(event: Event, stream: Stream | None = None) -> None:
     """Make ``stream`` (the current one by default) wait for ``event``."""
-    if stream is None:
-        stream = Stream(runtime.current_device())
-    stream.wait_event(event)
+    event.wait(stream)
+
+
+def record_stream(tensor: tp.Tensor, stream_obj: Stream | int | None) -> None:
+    """Ensure ``tensor``'s device storage is not recycled until ``stream_obj`` finishes."""
+    if not isinstance(tensor, tp.Tensor) or tensor.device.type != "gcu":
+        raise RuntimeError("record_stream expects a GCU tensor")
+    dev = tensor.device.index if tensor.device.index is not None else runtime.current_device()
+    handle = _stream_handle(stream_obj, dev)
+    _library().tp_gcu_record_stream(tensor.data_ptr(), handle, dev)

@@ -1,7 +1,9 @@
-// C entry points for streams, events and graph capture.
+// C entry points for streams, events, pinned host queries and graph capture.
 
 #include <cstdint>
 
+#include "gcu/gcu_caching_allocator.h"
+#include "gcu/gcu_caching_host_allocator.h"
 #include "gcu/gcu_context.h"
 
 extern "C" {
@@ -16,6 +18,10 @@ void tp_gcu_stream_destroy(void* stream) {
 
 void tp_gcu_stream_synchronize(void* stream, int device) {
     gcu_sdk::sync_stream(static_cast<gcu_sdk::Stream>(stream), device);
+}
+
+int tp_gcu_stream_query(void* stream, int device) {
+    return gcu_sdk::query_stream(static_cast<gcu_sdk::Stream>(stream), device) ? 1 : 0;
 }
 
 void tp_gcu_stream_wait_event(void* stream, void* event, int device) {
@@ -34,11 +40,24 @@ void* tp_gcu_stream_current(int device) {
 }
 
 void* tp_gcu_event_create(int device) {
-    return static_cast<void*>(gcu_sdk::create_event(device));
+    return static_cast<void*>(gcu_sdk::create_event(device, /*enable_timing=*/true));
+}
+
+void* tp_gcu_event_create_with_flags(int device, int enable_timing) {
+    return static_cast<void*>(gcu_sdk::create_event(device, enable_timing != 0));
 }
 
 void tp_gcu_event_record(void* event, int device) {
     gcu_sdk::record_event(static_cast<gcu_sdk::Event>(event), device);
+}
+
+void tp_gcu_event_record_on_stream(void* event, void* stream, int device) {
+    gcu_sdk::record_event_on_stream(static_cast<gcu_sdk::Event>(event),
+                                    static_cast<gcu_sdk::Stream>(stream), device);
+}
+
+int tp_gcu_event_query(void* event) {
+    return gcu_sdk::query_event(static_cast<gcu_sdk::Event>(event)) ? 1 : 0;
 }
 
 void tp_gcu_event_synchronize(void* event) {
@@ -52,6 +71,15 @@ float tp_gcu_event_elapsed(void* start, void* end) {
 
 void tp_gcu_event_destroy(void* event) {
     gcu_sdk::destroy_event(static_cast<gcu_sdk::Event>(event));
+}
+
+void tp_gcu_record_stream(const void* data_ptr, void* stream, int device) {
+    tensorplay::gcu::CachingAllocator::instance().record_stream(
+        data_ptr, static_cast<gcu_sdk::Stream>(stream), device);
+}
+
+int tp_gcu_is_pinned_ptr(const void* data_ptr) {
+    return tensorplay::gcu::CachingHostAllocator::instance().is_pinned_ptr(data_ptr) ? 1 : 0;
 }
 
 void* tp_gcu_graph_create() { return static_cast<void*>(gcu_sdk::graph_create()); }

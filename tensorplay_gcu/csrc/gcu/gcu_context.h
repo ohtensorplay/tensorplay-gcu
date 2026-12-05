@@ -23,6 +23,8 @@ struct StreamRecord {
 };
 struct EventRecord {
     uint64_t nanoseconds = 0;
+    bool timing = true;
+    bool recorded = false;
 };
 struct GraphRecord {
     uint64_t launches = 0;
@@ -127,21 +129,33 @@ inline void set_current_stream(Stream stream, int device) {
 
 inline void sync_stream(Stream, int) {}
 
+inline bool query_stream(Stream, int) { return true; }
+
 inline void stream_wait_event(Stream, Event, int) {}
 
-inline Event create_event(int) {
+inline Event create_event(int, bool enable_timing = true) {
     Event event = new EventRecord();
+    event->timing = enable_timing;
     return event;
 }
 
-inline void record_event(Event event, int) {
+inline void record_event_on_stream(Event event, Stream, int = -1) {
+    if (event == nullptr) return;
     event->nanoseconds = static_cast<uint64_t>(
         std::chrono::steady_clock::now().time_since_epoch().count());
+    event->recorded = true;
 }
+
+inline void record_event(Event event, int device) {
+    record_event_on_stream(event, current_stream(device), device);
+}
+
+inline bool query_event(Event event) { return event != nullptr; }
 
 inline void sync_event(Event) {}
 
 inline float elapsed(Event start, Event end) {
+    if (start == nullptr || end == nullptr || !start->timing || !end->timing) return 0.f;
     return static_cast<float>(static_cast<double>(end->nanoseconds - start->nanoseconds) * 1e-6);
 }
 
@@ -241,7 +255,10 @@ inline int current_device() {
     return device;
 }
 
-inline void set_device(int index) { topsSetDevice(index); }
+inline void set_device(int index) {
+    topsSetDevice(index);
+    tls_device = index;
+}
 
 inline void synchronize(int index) {
     if (index < 0) index = current_device();
@@ -326,9 +343,12 @@ inline void enable_peer_access(int first, int second) {
     (void)first;
 }
 
-inline Stream create_stream(int, int) {
+inline Stream create_stream(int device, int) {
+    const int prev = current_device();
+    if (device >= 0 && device != prev) set_device(device);
     Stream stream = nullptr;
-    topsStreamCreateWithFlags(&stream, topsStreamDefault);
+    topsStreamCreateWithFlags(&stream, topsStreamNonBlocking);
+    if (device >= 0 && device != prev) set_device(prev);
     return stream;
 }
 
@@ -337,37 +357,62 @@ inline void destroy_stream(Stream stream, int) {
 }
 
 inline Stream current_stream(int device) {
-    const int index = device < 0 ? tls_device : device;
+    const int index = device < 0 ? current_device() : device;
     if (index < 0 || index >= kMaxDevices) return nullptr;
-    if (tls_streams[index] == nullptr) {
-        Stream stream = nullptr;
-        topsStreamCreateWithFlags(&stream, topsStreamDefault);
-        tls_streams[index] = stream;
-    }
     return tls_streams[index];
 }
 
 inline void set_current_stream(Stream stream, int device) {
-    const int index = device < 0 ? tls_device : device;
+    const int index = device < 0 ? current_device() : device;
     if (index >= 0 && index < kMaxDevices) tls_streams[index] = stream;
 }
 
-inline void sync_stream(Stream stream, int) {
-    if (stream != nullptr) topsStreamSynchronize(stream);
+inline void sync_stream(Stream stream, int device) {
+    const int prev = current_device();
+    if (device >= 0 && device != prev) set_device(device);
+    topsStreamSynchronize(stream);
+    if (device >= 0 && device != prev) set_device(prev);
+}
+
+inline bool query_stream(Stream stream, int device) {
+    const int prev = current_device();
+    if (device >= 0 && device != prev) set_device(device);
+    const bool ready = (topsStreamQuery(stream) == topsSuccess);
+    if (device >= 0 && device != prev) set_device(prev);
+    return ready;
 }
 
 inline void stream_wait_event(Stream stream, Event event, int) {
-    if (stream != nullptr && event != nullptr) topsStreamWaitEvent(stream, event, 0);
+    if (event != nullptr) topsStreamWaitEvent(stream, event, 0);
 }
 
-inline Event create_event(int) {
+inline Event create_event(int device, bool enable_timing = true) {
+    const int prev = current_device();
+    if (device >= 0 && device != prev) set_device(device);
     Event event = nullptr;
-    topsEventCreateWithFlags(&event, topsEventDisableTiming);
+    const unsigned int flags = enable_timing ? topsEventDefault : topsEventDisableTiming;
+    topsEventCreateWithFlags(&event, flags);
+    if (device >= 0 && device != prev) set_device(prev);
     return event;
 }
 
-inline void record_event(Event event, int) {
-    if (event != nullptr) topsEventRecord(event, current_stream(current_device()));
+inline void record_event_on_stream(Event event, Stream stream, int device = -1) {
+    if (event == nullptr) return;
+    const int prev = current_device();
+    if (device >= 0 && device != prev) set_device(device);
+    topsEventRecord(event, stream);
+    if (device >= 0 && device != prev) set_device(prev);
+}
+
+inline void record_event(Event event, int device) {
+    if (event == nullptr) return;
+    const int resolved = device < 0 ? current_device() : device;
+    record_event_on_stream(event, current_stream(resolved), resolved);
+}
+
+inline bool query_event(Event event) {
+    if (event == nullptr) return false;
+    return topsEventQuery(event) == topsSuccess;
 }
 
 inline void sync_event(Event event) {
@@ -376,7 +421,10 @@ inline void sync_event(Event event) {
 
 inline float elapsed(Event start, Event end) {
     float ms = 0.f;
-    if (start != nullptr && end != nullptr) topsEventElapsedTime(&ms, start, end);
+    if (start != nullptr && end != nullptr) {
+        topsEventSynchronize(end);
+        topsEventElapsedTime(&ms, start, end);
+    }
     return ms;
 }
 

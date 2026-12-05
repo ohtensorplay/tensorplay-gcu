@@ -37,6 +37,10 @@ inline bool direct_launches_enabled() {
     return enabled;
 }
 
+inline topsStream_t stream(int device = -1) {
+    return gcu_sdk::current_stream(device);
+}
+
 inline topsatenDataType_t dtype_of(DType dtype) {
     switch (dtype) {
         case ScalarType::Float64: return TOPSATEN_DATA_F64;

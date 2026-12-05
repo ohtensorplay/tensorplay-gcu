@@ -86,12 +86,12 @@ Tensor widen_index(const Tensor& index) {
 topsatenStatus_t compare_tensors(topsatenTensor& out, const topsatenTensor& lhs,
                                  const topsatenTensor& rhs, Compare op) {
     switch (op) {
-        case Compare::Eq: return topsatenEq(out, lhs, rhs);
-        case Compare::Ne: return topsatenNe(out, lhs, rhs);
-        case Compare::Lt: return topsatenLt(out, lhs, rhs);
-        case Compare::Le: return topsatenLe(out, lhs, rhs);
-        case Compare::Gt: return topsatenGt(out, lhs, rhs);
-        case Compare::Ge: return topsatenGe(out, lhs, rhs);
+        case Compare::Eq: return topsatenEq(out, lhs, rhs, vendor::stream());
+        case Compare::Ne: return topsatenNe(out, lhs, rhs, vendor::stream());
+        case Compare::Lt: return topsatenLt(out, lhs, rhs, vendor::stream());
+        case Compare::Le: return topsatenLe(out, lhs, rhs, vendor::stream());
+        case Compare::Gt: return topsatenGt(out, lhs, rhs, vendor::stream());
+        case Compare::Ge: return topsatenGe(out, lhs, rhs, vendor::stream());
     }
     return TOPSATEN_STATUS_SUCCESS;
 }
@@ -99,12 +99,12 @@ topsatenStatus_t compare_tensors(topsatenTensor& out, const topsatenTensor& lhs,
 topsatenStatus_t compare_scalar(topsatenTensor& out, const topsatenTensor& lhs,
                                 const topsatenScalar_t& rhs, Compare op) {
     switch (op) {
-        case Compare::Eq: return topsatenEq(out, lhs, rhs);
-        case Compare::Ne: return topsatenNe(out, lhs, rhs);
-        case Compare::Lt: return topsatenLt(out, lhs, rhs);
-        case Compare::Le: return topsatenLe(out, lhs, rhs);
-        case Compare::Gt: return topsatenGt(out, lhs, rhs);
-        case Compare::Ge: return topsatenGe(out, lhs, rhs);
+        case Compare::Eq: return topsatenEq(out, lhs, rhs, vendor::stream());
+        case Compare::Ne: return topsatenNe(out, lhs, rhs, vendor::stream());
+        case Compare::Lt: return topsatenLt(out, lhs, rhs, vendor::stream());
+        case Compare::Le: return topsatenLe(out, lhs, rhs, vendor::stream());
+        case Compare::Gt: return topsatenGt(out, lhs, rhs, vendor::stream());
+        case Compare::Ge: return topsatenGe(out, lhs, rhs, vendor::stream());
     }
     return TOPSATEN_STATUS_SUCCESS;
 }
@@ -155,7 +155,7 @@ std::optional<Tensor> vendor_where(const Tensor& condition, const Tensor& self,
     topsatenTensor lhs = view_of(self, a_sizes, a_strides);
     topsatenTensor rhs = view_of(other, b_sizes, b_strides);
     topsatenTensor target = view_of(out, o_sizes, o_strides);
-    if (!ok(topsatenWhere(target, cond, lhs, rhs))) return std::nullopt;
+    if (!ok(topsatenWhere(target, cond, lhs, rhs, vendor::stream()))) return std::nullopt;
     return out;
 }
 
@@ -169,7 +169,7 @@ std::optional<Tensor> vendor_clamp(const Tensor& self, const Scalar& low,
     topsatenTensor target = view_of(out, o_sizes, o_strides);
     if (!ok(topsatenClamp(target, source, scalar_of(low.toDouble(), self.dtype()),
                           scalar_of(high.toDouble(), self.dtype()),
-                          static_cast<topsStream_t>(nullptr)))) {
+                          vendor::stream()))) {
         return std::nullopt;
     }
     return out;
@@ -195,7 +195,7 @@ std::optional<Tensor> vendor_cat(const std::vector<Tensor>& tensors, int64_t dim
     Tensor out = make_like(tensors.front(), sizes, dtype);
     std::vector<int64_t> o_sizes, o_strides;
     topsatenTensor target = view_of(out, o_sizes, o_strides);
-    if (!ok(topsatenCat(target, views, dim))) return std::nullopt;
+    if (!ok(topsatenCat(target, views, dim, vendor::stream()))) return std::nullopt;
     return out;
 }
 
@@ -219,7 +219,7 @@ std::optional<Tensor> vendor_stack(const std::vector<Tensor>& tensors, int64_t d
     Tensor out = make_like(tensors.front(), sizes, dtype);
     std::vector<int64_t> o_sizes, o_strides;
     topsatenTensor target = view_of(out, o_sizes, o_strides);
-    if (!ok(topsatenStack(target, views, dim))) return std::nullopt;
+    if (!ok(topsatenStack(target, views, dim, vendor::stream()))) return std::nullopt;
     return out;
 }
 
@@ -233,7 +233,7 @@ std::optional<Tensor> vendor_flip(const Tensor& self, const std::vector<int64_t>
     topsatenTensor source = view_of(self, a_sizes, a_strides);
     topsatenTensor target = view_of(out, o_sizes, o_strides);
     topsatenSize_t dimensions(axes.data(), static_cast<int64_t>(axes.size()));
-    if (!ok(topsatenFlip(target, source, dimensions))) return std::nullopt;
+    if (!ok(topsatenFlip(target, source, dimensions, vendor::stream()))) return std::nullopt;
     return out;
 }
 
@@ -253,7 +253,7 @@ std::optional<Tensor> vendor_roll(const Tensor& self, const std::vector<int64_t>
     topsatenTensor target = view_of(out, o_sizes, o_strides);
     topsatenSize_t shift_view(shift_list.data(), static_cast<int64_t>(shift_list.size()));
     topsatenSize_t axis_view(axis_list.data(), static_cast<int64_t>(axis_list.size()));
-    if (!ok(topsatenRoll(target, source, shift_view, axis_view))) return std::nullopt;
+    if (!ok(topsatenRoll(target, source, shift_view, axis_view, vendor::stream()))) return std::nullopt;
     return out;
 }
 
@@ -269,7 +269,7 @@ std::optional<Tensor> vendor_repeat(const Tensor& self,
     topsatenTensor source = view_of(self, a_sizes, a_strides);
     topsatenTensor target = view_of(out, o_sizes, o_strides);
     topsatenSize_t repeat_view(repeat_list.data(), static_cast<int64_t>(repeat_list.size()));
-    if (!ok(topsatenRepeat(target, source, repeat_view))) return std::nullopt;
+    if (!ok(topsatenRepeat(target, source, repeat_view, vendor::stream()))) return std::nullopt;
     return out;
 }
 
@@ -285,7 +285,7 @@ std::optional<Tensor> vendor_index_select(const Tensor& self, int64_t dim,
     topsatenTensor source = view_of(dense_self, a_sizes, a_strides);
     topsatenTensor index_view = view_of(dense_index, i_sizes, i_strides);
     topsatenTensor target = view_of(out, o_sizes, o_strides);
-    if (!ok(topsatenIndexSelect(target, source, dim, index_view))) return std::nullopt;
+    if (!ok(topsatenIndexSelect(target, source, dim, index_view, vendor::stream()))) return std::nullopt;
     return out;
 }
 
@@ -301,7 +301,7 @@ std::optional<Tensor> vendor_gather(const Tensor& self, int64_t dim,
     topsatenTensor source = view_of(dense_self, a_sizes, a_strides);
     topsatenTensor index_view = view_of(dense_index, i_sizes, i_strides);
     topsatenTensor target = view_of(out, o_sizes, o_strides);
-    if (!ok(topsatenGather(target, source, dim, index_view, sparse_grad))) {
+    if (!ok(topsatenGather(target, source, dim, index_view, sparse_grad, vendor::stream()))) {
         return std::nullopt;
     }
     return out;
@@ -318,7 +318,7 @@ std::optional<std::tuple<Tensor, Tensor>> vendor_sort(const Tensor& self, int64_
     topsatenTensor source = view_of(self, a_sizes, a_strides);
     topsatenTensor value_view = view_of(values, v_sizes, v_strides);
     topsatenTensor index_view = view_of(index32, i_sizes, i_strides);
-    if (!ok(topsatenSort(value_view, index_view, source, stable, dim, descending))) {
+    if (!ok(topsatenSort(value_view, index_view, source, stable, dim, descending, vendor::stream()))) {
         return std::nullopt;
     }
     return std::make_tuple(values, widen_index(index32));
@@ -339,7 +339,7 @@ std::optional<std::tuple<Tensor, Tensor>> vendor_topk(const Tensor& self, int64_
     topsatenTensor source = view_of(self, a_sizes, a_strides);
     topsatenTensor value_view = view_of(values, v_sizes, v_strides);
     topsatenTensor index_view = view_of(index32, i_sizes, i_strides);
-    if (!ok(topsatenTopk(value_view, index_view, source, k, dim, largest, sorted))) {
+    if (!ok(topsatenTopk(value_view, index_view, source, k, dim, largest, sorted, vendor::stream()))) {
         return std::nullopt;
     }
     return std::make_tuple(values, widen_index(index32));
@@ -365,8 +365,8 @@ std::optional<Tensor> vendor_arg_reduce(const Tensor& self,
         axis.dtype = TOPSATEN_DATA_NONE;
     }
     const topsatenStatus_t status = is_max
-        ? topsatenArgmax(target, source, axis, keepdim)
-        : topsatenArgmin(target, source, axis, keepdim);
+        ? topsatenArgmax(target, source, axis, keepdim, vendor::stream())
+        : topsatenArgmin(target, source, axis, keepdim, vendor::stream());
     report(is_max ? "argmax" : "argmin", status);
     if (!ok(status)) return std::nullopt;
     return widen_index(index32);
@@ -385,7 +385,7 @@ std::optional<Tensor> vendor_masked_fill(const Tensor& self, const Tensor& mask,
     topsatenTensor target = view_of(out, o_sizes, o_strides);
     const topsatenStatus_t status =
         topsatenMasked_fill(target, source, mask_view,
-                            scalar_of(value.toDouble(), self.dtype()));
+                            scalar_of(value.toDouble(), self.dtype()), vendor::stream());
     report("masked_fill", status);
     if (!ok(status)) return std::nullopt;
     return out;
@@ -411,7 +411,7 @@ std::optional<Tensor> vendor_pad(const Tensor& self, const std::vector<int64_t>&
     topsatenSize_t pad_view(pad_list.data(), static_cast<int64_t>(pad_list.size()));
     const topsatenStatus_t status =
         topsatenPad(target, source, pad_view, pad_mode,
-                    scalar_of(value.value_or(0.0), self.dtype()));
+                    scalar_of(value.value_or(0.0), self.dtype()), vendor::stream());
     report("pad", status);
     if (!ok(status)) return std::nullopt;
     return out;
@@ -438,7 +438,7 @@ std::optional<Tensor> vendor_max_pool2d(const Tensor& self,
     topsatenSize_t pad_view(padding_list.data(), static_cast<int64_t>(padding_list.size()));
     topsatenSize_t dil_view(dilation_list.data(), static_cast<int64_t>(dilation_list.size()));
     if (!ok(topsatenMaxPool2d(target, source, kernel_view, stride_view, pad_view,
-                              dil_view, ceil_mode))) {
+                              dil_view, ceil_mode, vendor::stream()))) {
         return std::nullopt;
     }
     return out;
@@ -465,7 +465,7 @@ std::optional<std::tuple<Tensor, Tensor>> vendor_max_pool2d_with_indices(
     topsatenSize_t pad_view(padding_list.data(), static_cast<int64_t>(padding_list.size()));
     topsatenSize_t dil_view(dilation_list.data(), static_cast<int64_t>(dilation_list.size()));
     if (!ok(topsatenMaxPool2dIndices(target, index_view, source, kernel_view, stride_view,
-                                     pad_view, dil_view, ceil_mode))) {
+                                     pad_view, dil_view, ceil_mode, vendor::stream()))) {
         return std::nullopt;
     }
     return std::make_tuple(out, indices);
@@ -493,7 +493,7 @@ std::optional<Tensor> vendor_avg_pool2d(const Tensor& self,
     topsatenScalar_t divisor{TOPSATEN_DATA_NONE, {}};
     if (divisor_override.has_value()) divisor = scalar_of(*divisor_override, self.dtype());
     if (!ok(topsatenAvgPool2d(target, source, kernel_view, stride_view, pad_view,
-                              ceil_mode, count_include_pad, divisor))) {
+                              ceil_mode, count_include_pad, divisor, vendor::stream()))) {
         return std::nullopt;
     }
     return out;
@@ -541,7 +541,7 @@ std::optional<std::tuple<Tensor, Tensor, Tensor>> vendor_native_batch_norm(
     topsatenTensor save_var_view = view_of(save_var, sv_sizes, sv_strides);
     const topsatenStatus_t status =
         topsatenNativeBatchNorm(target, save_mean_view, save_var_view, source, gamma,
-                                beta, mean_view, var_view, training, momentum, eps);
+                                beta, mean_view, var_view, training, momentum, eps, vendor::stream());
     report("native_batch_norm", status);
     if (!ok(status)) return std::nullopt;
     return std::make_tuple(output, save_mean, save_var);
@@ -564,7 +564,7 @@ std::optional<Tensor> vendor_dropout(const Tensor& self, double p, bool train) {
     std::vector<int64_t> a_sizes, a_strides, o_sizes, o_strides;
     topsatenTensor source = view_of(self, a_sizes, a_strides);
     topsatenTensor target = view_of(out, o_sizes, o_strides);
-    const topsatenStatus_t status = topsatenDropout(target, source, p, train, generator);
+    const topsatenStatus_t status = topsatenDropout(target, source, p, train, generator, vendor::stream());
     report("dropout", status);
     if (!ok(status)) return std::nullopt;
     return out;
@@ -591,7 +591,7 @@ std::optional<std::tuple<Tensor, Tensor>> vendor_native_dropout(const Tensor& se
     topsatenTensor target = view_of(out, o_sizes, o_strides);
     topsatenTensor mask_view = view_of(mask, m_sizes, m_strides);
     const topsatenStatus_t status =
-        topsatenNativeDropout(target, mask_view, source, p, train, generator);
+        topsatenNativeDropout(target, mask_view, source, p, train, generator, vendor::stream());
     report("native_dropout", status);
     if (!ok(status)) return std::nullopt;
     return std::make_tuple(out, mask);
@@ -613,7 +613,7 @@ std::optional<Tensor> vendor_embedding(const Tensor& weight, const Tensor& indic
     topsatenTensor index_view = view_of(indices, i_sizes, i_strides);
     topsatenTensor target = view_of(out, o_sizes, o_strides);
     if (!ok(topsatenEmbedding(target, weight_view, index_view, padding_idx,
-                              scale_grad_by_freq, sparse))) {
+                              scale_grad_by_freq, sparse, vendor::stream()))) {
         return std::nullopt;
     }
     return out;
@@ -634,7 +634,7 @@ std::optional<std::tuple<Tensor, Tensor>> vendor_mode(const Tensor& self, int64_
     topsatenTensor source = view_of(self, a_sizes, a_strides);
     topsatenTensor value_view = view_of(values, v_sizes, v_strides);
     topsatenTensor index_view = view_of(indices, i_sizes, i_strides);
-    if (!ok(topsatenMode(value_view, index_view, source, dim, keepdim))) {
+    if (!ok(topsatenMode(value_view, index_view, source, dim, keepdim, vendor::stream()))) {
         return std::nullopt;
     }
     return std::make_tuple(values, indices);
@@ -655,7 +655,7 @@ std::optional<Tensor> vendor_scatter(const Tensor& self, int64_t dim,
     topsatenTensor src_view = view_of(dense_src, s_sizes, s_strides);
     topsatenTensor target = view_of(out, o_sizes, o_strides);
     if (!ok(topsatenScatter(target, source, index_view, src_view,
-                            static_cast<int32_t>(dim), TOPSATEN_SCATTER_COMP_UPDATE))) {
+                            static_cast<int32_t>(dim), TOPSATEN_SCATTER_COMP_UPDATE, vendor::stream()))) {
         return std::nullopt;
     }
     return out;
@@ -674,7 +674,7 @@ std::optional<Tensor> vendor_scatter_value(const Tensor& self, int64_t dim,
     topsatenTensor target = view_of(out, o_sizes, o_strides);
     topsatenScalar_t scalar = scalar_of(value.toDouble(), self.dtype());
     if (!ok(topsatenScatter(target, source, index_view, scalar,
-                            static_cast<int32_t>(dim), TOPSATEN_SCATTER_COMP_UPDATE))) {
+                            static_cast<int32_t>(dim), TOPSATEN_SCATTER_COMP_UPDATE, vendor::stream()))) {
         return std::nullopt;
     }
     return out;

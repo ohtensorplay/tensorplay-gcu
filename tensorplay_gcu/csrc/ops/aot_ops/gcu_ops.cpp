@@ -91,6 +91,9 @@ size_t storage_bytes(const Tensor& tensor) {
 // of its storage.  This handles strides and storage offsets without needing
 // a device-addressable pointer.
 Tensor raw_host_view(const Tensor& tensor) {
+    if (tensor.device().is_cpu()) {
+        return tensor.is_contiguous() ? tensor : tensor.contiguous();
+    }
     const size_t bytes = storage_bytes(tensor);
     Tensor host(Storage(bytes), tensor.sizes().vec(), tensor.strides(),
                 tensor.dtype(), tensor.unsafeGetTensorImpl()->storage_offset());
@@ -103,10 +106,15 @@ Tensor raw_host_view(const Tensor& tensor) {
 
 void flush_raw_view(Tensor& dst, const Tensor& host) {
     const size_t bytes = storage_bytes(dst);
-    if (bytes != 0) {
-        gcu_sdk::copy(dst.data_ptr(), host.data_ptr(), bytes,
-                      gcu_sdk::CopyKind::HostToDevice);
+    if (bytes == 0) return;
+    if (dst.device().is_cpu()) {
+        if (dst.data_ptr() != host.data_ptr()) {
+            std::memcpy(dst.data_ptr(), host.data_ptr(), bytes);
+        }
+        return;
     }
+    gcu_sdk::copy(dst.data_ptr(), host.data_ptr(), bytes,
+                  gcu_sdk::CopyKind::HostToDevice);
 }
 
 double apply_unary(UnaryOp op, double value, double scalar) {

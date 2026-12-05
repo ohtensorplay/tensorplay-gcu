@@ -36,6 +36,8 @@ inline constexpr int kMaxDevices = 64;
 inline thread_local int tls_device = 0;
 inline thread_local Stream tls_streams[kMaxDevices] = {};
 
+inline void initialize() {}
+
 inline int forced_device_count() {
     const char* value = std::getenv("TP_GCU_FORCE_AVAILABLE");
     if (value == nullptr || value[0] != '1') return 0;
@@ -195,6 +197,11 @@ inline constexpr int kMaxDevices = 64;
 inline thread_local int tls_device = 0;
 inline thread_local Stream tls_streams[kMaxDevices] = {};
 inline thread_local Graph tls_capturing = nullptr;
+
+inline void initialize() {
+    static std::once_flag once;
+    std::call_once(once, []() { topsInit(0); });
+}
 
 inline int device_count() {
     int count = 0;

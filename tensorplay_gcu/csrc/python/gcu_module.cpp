@@ -13,7 +13,10 @@
 
 extern "C" {
 
-int tp_gcu_init() { return tensorplay::gcu::registerGCUFallbacks(); }
+int tp_gcu_init() {
+    gcu_sdk::initialize();
+    return tensorplay::gcu::registerGCUFallbacks();
+}
 
 int tp_gcu_is_available() { return tensorplay::gcu::device_count() > 0; }
 

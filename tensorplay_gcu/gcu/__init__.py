@@ -25,9 +25,14 @@ from ..runtime import (  # noqa: F401
     can_device_access_peer,
     current_device,
     device,
+    DeviceProperties,
     device_count,
     empty_cache,
     enable_peer_access,
+    get_device_capability,
+    get_device_name,
+    get_device_properties,
+    get_sip_count,
     init,
     is_available,
     is_bf16_supported,
@@ -47,14 +52,15 @@ from ..runtime import (  # noqa: F401
 
 __all__ = [
     "can_device_access_peer", "current_device", "current_stream", "default_generators",
-    "device", "device_count", "empty_cache", "enable_peer_access", "Event",
-    "Generator", "get_rng_state", "get_rng_state_all", "GCUGraph", "graph",
-    "graph_pool_handle", "init", "initial_seed", "is_available", "is_bf16_supported",
-    "is_current_stream_capturing", "is_initialized", "manual_seed", "manual_seed_all",
-    "max_memory_allocated", "max_memory_reserved", "mem_get_info", "memory_allocated",
-    "memory_reserved", "memory_stats", "op_count", "op_dump", "reset_peak_memory_stats",
-    "seed", "seed_all", "set_device", "set_rng_state", "set_rng_state_all", "Stream",
-    "stream", "synchronize",
+    "device", "DeviceProperties", "device_count", "empty_cache", "enable_peer_access",
+    "Event", "Generator", "get_device_capability", "get_device_name",
+    "get_device_properties", "get_rng_state", "get_rng_state_all", "get_sip_count",
+    "GCUGraph", "graph", "graph_pool_handle", "init", "initial_seed", "is_available",
+    "is_bf16_supported", "is_current_stream_capturing", "is_initialized",
+    "manual_seed", "manual_seed_all", "max_memory_allocated", "max_memory_reserved",
+    "mem_get_info", "memory_allocated", "memory_reserved", "memory_stats", "op_count",
+    "op_dump", "reset_peak_memory_stats", "seed", "seed_all", "set_device",
+    "set_rng_state", "set_rng_state_all", "Stream", "stream", "synchronize",
 ]
 
 # One generator per device, mirroring the device count at import time. An

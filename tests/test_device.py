@@ -63,6 +63,21 @@ def test_bf16_flag():
     assert tp.gcu.is_bf16_supported() in (True, False)
 
 
+def test_device_properties():
+    properties = tp.gcu.get_device_properties()
+    assert properties.name
+    assert properties.total_memory > 0
+    assert properties.multi_processor_count >= 1
+    assert properties.sip_count >= 1
+    assert tp.gcu.get_device_name() == properties.name
+    assert tp.gcu.get_device_capability() == (properties.major, properties.minor)
+    assert tp.gcu.get_sip_count() == properties.sip_count
+
+    free, total = tp.gcu.mem_get_info()
+    assert 0 < total <= properties.total_memory
+    assert 0 <= free <= total
+
+
 def test_peer_access(device_count):
     if device_count < 2:
         pytest.skip("a peer needs at least two devices")

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import ctypes
+from typing import NamedTuple
 
 import tensorplay as tp
 
@@ -11,10 +12,12 @@ from . import _library, available
 
 __all__ = [
     "can_device_access_peer", "current_device", "device", "device_count",
-    "empty_cache", "enable_peer_access", "init", "is_available",
-    "is_bf16_supported", "is_initialized", "max_memory_allocated",
-    "max_memory_reserved", "mem_get_info", "memory_allocated", "memory_reserved",
-    "memory_stats", "reset_peak_memory_stats", "set_device", "synchronize",
+    "DeviceProperties", "empty_cache", "enable_peer_access",
+    "get_device_capability", "get_device_name", "get_device_properties",
+    "get_sip_count", "init", "is_available", "is_bf16_supported",
+    "is_initialized", "max_memory_allocated", "max_memory_reserved",
+    "mem_get_info", "memory_allocated", "memory_reserved", "memory_stats",
+    "reset_peak_memory_stats", "set_device", "synchronize",
 ]
 
 _initialized = False
@@ -134,6 +137,52 @@ def enable_peer_access(first, second) -> None:
 def mem_get_info(device=None) -> tuple[int, int]:
     """(free, total) bytes reported by the runtime."""
     return tuple(tp._C._accelerator_getMemoryInfo(_index(device)))
+
+
+class DeviceProperties(NamedTuple):
+    """Static description of one device."""
+
+    name: str
+    major: int
+    minor: int
+    total_memory: int
+    multi_processor_count: int
+    max_threads_per_multi_processor: int
+    sip_count: int
+
+
+def get_device_properties(device=None) -> DeviceProperties:
+    """Description of ``device`` (the current device by default)."""
+    index = _index(device)
+    name = ctypes.create_string_buffer(256)
+    out = (ctypes.c_int64 * 6)()
+    if not _library().tp_gcu_device_properties(index, name, 256, out):
+        raise RuntimeError(f"gcu: cannot read properties of device {index}")
+    return DeviceProperties(
+        name.value.decode(),
+        int(out[1]),
+        int(out[2]),
+        int(out[0]),
+        int(out[3]),
+        int(out[4]),
+        int(out[5]),
+    )
+
+
+def get_device_name(device=None) -> str:
+    """Name reported for ``device``."""
+    return get_device_properties(device).name
+
+
+def get_device_capability(device=None) -> tuple[int, int]:
+    """(major, minor) capability of ``device``."""
+    properties = get_device_properties(device)
+    return properties.major, properties.minor
+
+
+def get_sip_count(device=None) -> int:
+    """Streaming-processor count of ``device``."""
+    return get_device_properties(device).sip_count
 
 
 def last_error() -> str:

@@ -175,6 +175,26 @@ inline std::pair<size_t, size_t> mem_info(int) {
     return {size_t(1) << 32, size_t(1) << 32};
 }
 
+struct DeviceProperties {
+    char name[256];
+    int64_t total_memory;
+    int major;
+    int minor;
+    int multi_processor_count;
+    int max_threads_per_multi_processor;
+    int sip_count;
+};
+
+inline bool device_properties(int, DeviceProperties& out) {
+    std::memset(&out, 0, sizeof(out));
+    std::strncpy(out.name, "GCU (simulated)", sizeof(out.name) - 1);
+    out.total_memory = static_cast<int64_t>(size_t(8) << 30);
+    out.multi_processor_count = 1;
+    out.max_threads_per_multi_processor = 1;
+    out.sip_count = 1;
+    return true;
+}
+
 inline const char* error_string() { return "ok"; }
 
 } // namespace gcu_sdk
@@ -384,6 +404,32 @@ inline std::pair<size_t, size_t> mem_info(int index) {
     if (index >= 0 && index != current_device()) set_device(index);
     topsMemGetInfo(&free_bytes, &total_bytes);
     return {free_bytes, total_bytes};
+}
+
+struct DeviceProperties {
+    char name[256];
+    int64_t total_memory;
+    int major;
+    int minor;
+    int multi_processor_count;
+    int max_threads_per_multi_processor;
+    int sip_count;
+};
+
+inline bool device_properties(int index, DeviceProperties& out) {
+    if (index < 0) index = current_device();
+    if (index < 0 || index >= device_count()) return false;
+    topsDeviceProp_t prop{};
+    if (topsGetDeviceProperties(&prop, index) != topsSuccess) return false;
+    std::memset(&out, 0, sizeof(out));
+    std::strncpy(out.name, prop.name, sizeof(out.name) - 1);
+    out.total_memory = static_cast<int64_t>(prop.totalGlobalMem);
+    out.major = prop.major;
+    out.minor = prop.minor;
+    out.multi_processor_count = prop.multiProcessorCount;
+    out.max_threads_per_multi_processor = prop.maxThreadsPerMultiProcessor;
+    out.sip_count = prop.sipCount;
+    return true;
 }
 
 inline const char* error_string() { return topsGetErrorString(topsGetLastError()); }

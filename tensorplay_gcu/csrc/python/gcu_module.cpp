@@ -1,6 +1,7 @@
 // C entry points called from the Python package through ctypes.
 
 #include <cstdint>
+#include <cstring>
 #include <string>
 
 #include "ops/aot_ops/gcu_ops.h"
@@ -37,6 +38,27 @@ void tp_gcu_enable_peer_access(int first, int second) {
 }
 
 const char* tp_gcu_last_error() { return gcu_sdk::error_string(); }
+
+// Device name into `name`; then total memory, major, minor, multiprocessor
+// count, max threads per multiprocessor and sip count into `out`.
+int tp_gcu_device_properties(int index, char* name, int name_len, int64_t* out) {
+    gcu_sdk::initialize();
+    gcu_sdk::DeviceProperties props{};
+    if (!gcu_sdk::device_properties(index, props)) return 0;
+    if (name != nullptr && name_len > 0) {
+        std::strncpy(name, props.name, static_cast<size_t>(name_len) - 1);
+        name[name_len - 1] = '\0';
+    }
+    if (out != nullptr) {
+        out[0] = props.total_memory;
+        out[1] = props.major;
+        out[2] = props.minor;
+        out[3] = props.multi_processor_count;
+        out[4] = props.max_threads_per_multi_processor;
+        out[5] = props.sip_count;
+    }
+    return 1;
+}
 
 // allocated, reserved, peak allocated, peak reserved (bytes).
 void tp_gcu_memory_stats(int index, int64_t* out) {

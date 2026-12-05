@@ -22,7 +22,15 @@ import threading
 
 from . import _build
 
+try:
+    from importlib.metadata import version as _distribution_version
+
+    __version__ = _distribution_version("tensorplay-gcu")
+except Exception:  # a source checkout without installed metadata
+    __version__ = "0.1.0"
+
 __all__ = [
+    "__version__",
     "available",
     "gcu_home",
     "is_loaded",
@@ -71,6 +79,10 @@ def _bind(lib: ctypes.CDLL) -> None:
     lib.tp_gcu_can_access_peer.restype = ctypes.c_int
     lib.tp_gcu_enable_peer_access.argtypes = [ctypes.c_int, ctypes.c_int]
     lib.tp_gcu_last_error.restype = ctypes.c_char_p
+    lib.tp_gcu_device_properties.argtypes = [
+        ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.POINTER(ctypes.c_int64),
+    ]
+    lib.tp_gcu_device_properties.restype = ctypes.c_int
     lib.tp_gcu_memory_stats.argtypes = [ctypes.c_int, ctypes.POINTER(ctypes.c_int64)]
     lib.tp_gcu_reset_peak_memory_stats.argtypes = [ctypes.c_int]
     lib.tp_gcu_empty_cache.argtypes = []

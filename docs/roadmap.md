@@ -8,6 +8,10 @@ real hardware or the vendor software stack.
 ### Device and memory
 
 - `gcu` device name, device count, current device, device guard.
+- Device properties (`name`, `total_memory`, `major`/`minor` capability,
+  multiprocessor count, threads per multiprocessor, sip count) read from the
+  runtime and exposed as `get_device_properties`, `get_device_name`,
+  `get_device_capability` and `get_sip_count`.
 - Per-device caching allocator with small/large pools, peak statistics,
   cache release and memory snapshot.
 - Pinned host allocator used for staged peer transfers.
@@ -22,7 +26,7 @@ real hardware or the vendor software stack.
   `tensorplay.profiler` and chrome trace export.
 - The core profiling surface (`profile`, `schedule`, `supported_activities`,
   `tensorboard_trace_handler`, `record_function`, `ProfilerActivity`,
-  `DeviceType`) re-exported from `tensorplay_gcu.gcu.profiler`, together with a
+  `DeviceType`) available through `tensorplay_gcu.gcu.profiler`, together with a
   device-aware session helper and a streaming execution observer that finalizes
   a chrome trace on stop.
 

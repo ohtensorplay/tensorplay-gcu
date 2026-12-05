@@ -12,20 +12,25 @@ from contextlib import contextmanager
 import tensorplay as tp
 from tensorplay.profiler.profiler import ProfilerActivity, profile
 
-from ... import runtime
-
 __all__ = ["profile_gcu", "device_time", "kernel_table", "export_chrome_trace",
-           "mark", "ProfilerActivity"]
+           "mark", "ExecutionTraceObserver", "ProfilerActivity"]
+
+
+def _new_session(**kwargs):
+    """Open a session that records host work and device activity together."""
+    return profile(
+        activities=[ProfilerActivity.CPU, ProfilerActivity.PrivateUse1],
+        use_device="gcu",
+        **kwargs,
+    )
 
 
 @contextmanager
 def profile_gcu(*, with_stack: bool = False, record_shapes: bool = True, **kwargs):
     """Profile host and GCU work in one session."""
-    with profile(
-        activities=[ProfilerActivity.CPU, ProfilerActivity.PrivateUse1],
+    with _new_session(
         record_shapes=record_shapes,
         with_stack=with_stack,
-        use_device="gcu",
         **kwargs,
     ) as session:
         yield session
@@ -56,3 +61,64 @@ def export_chrome_trace(session, path: str) -> None:
 def mark(name: str):
     """Annotate a Python range with a name visible in the trace."""
     return tp.profiler.record_function(name)
+
+
+class ExecutionTraceObserver:
+    """Collects activity between ``start`` and ``stop`` and writes a trace.
+
+    A registered observer owns one output path. Starting it opens a profiling
+    session; stopping it closes the session and writes the collected records to
+    that path. Only one session is open at a time, so repeated ``start`` calls
+    before ``stop`` are ignored.
+    """
+
+    def __init__(self) -> None:
+        self._registered = False
+        self._running = False
+        self._output_file_path = ""
+        self._session = None
+
+    def __del__(self):
+        try:
+            self.unregister_callback()
+        except Exception:
+            pass
+
+    def register_callback(self, output_file_path: str):
+        """Attach the observer to ``output_file_path`` and return it."""
+        self._output_file_path = str(output_file_path)
+        self._registered = True
+        return self
+
+    def unregister_callback(self):
+        """Stop collection and detach from the output path."""
+        if not self._registered:
+            return
+        self.stop()
+        self._registered = False
+        self._output_file_path = ""
+
+    @property
+    def is_registered(self) -> bool:
+        return self._registered
+
+    def is_running(self) -> bool:
+        return self._running
+
+    def start(self):
+        """Begin collecting records."""
+        if self._registered and not self._running:
+            self._session = _new_session(record_shapes=True)
+            self._session.__enter__()
+            self._running = True
+
+    def stop(self):
+        """Stop collecting and finalize the trace file."""
+        if not self._running:
+            return
+        session = self._session
+        self._session = None
+        self._running = False
+        session.__exit__(None, None, None)
+        if self._output_file_path:
+            session.export_chrome_trace(self._output_file_path)

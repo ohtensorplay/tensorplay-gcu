@@ -20,6 +20,11 @@ real hardware or the vendor software stack.
 - Graph capture, replay and a shared pool handle.
 - Device timer hooks and kernel activity hooks that feed
   `tensorplay.profiler` and chrome trace export.
+- The core profiling surface (`profile`, `schedule`, `supported_activities`,
+  `tensorboard_trace_handler`, `record_function`, `ProfilerActivity`,
+  `DeviceType`) re-exported from `tensorplay_gcu.gcu.profiler`, together with a
+  device-aware session helper and a streaming execution observer that finalizes
+  a chrome trace on stop.
 
 ### Operators
 

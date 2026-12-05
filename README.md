@@ -78,7 +78,19 @@ p.export_chrome_trace("gcu-step.json")
 The backend registers both a timer (an event pair around each dispatched
 operation) and an activity collector (kernels, copies and fills with a
 correlation id that joins each record to the operation that launched it).
-`tensorplay_gcu.profiler` adds convenience helpers on top of the core session.
+`tensorplay_gcu.profiler` re-exports the core profiling surface (`profile`,
+`schedule`, `supported_activities`, `tensorboard_trace_handler`,
+`record_function`, `ProfilerActivity`, `DeviceType`) and adds a device-aware
+session helper plus a streaming observer:
+
+```python
+from tensorplay_gcu.gcu.profiler import ExecutionTraceObserver
+
+observer = ExecutionTraceObserver().register_callback("step.json")
+observer.start()
+train_step()
+observer.stop()          # writes step.json
+```
 
 ## Distributed
 

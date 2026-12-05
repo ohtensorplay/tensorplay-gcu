@@ -8,7 +8,16 @@ import os
 import tensorplay as tp
 from tensorplay.profiler.profiler import ProfilerActivity, profile
 
-from tensorplay_gcu.gcu.profiler import export_chrome_trace, kernel_table, mark, profile_gcu
+from tensorplay_gcu.gcu.profiler import (
+    ExecutionTraceObserver,
+    export_chrome_trace,
+    kernel_table,
+    kineto_available,
+    mark,
+    profile_gcu,
+    schedule,
+    supported_activities,
+)
 
 
 def test_device_activity_available():
@@ -51,3 +60,37 @@ def test_export_chrome_trace(tmp_path):
     payload = json.loads(target.read_text())
     assert "traceEvents" in payload
     assert os.path.getsize(target) > 0
+
+
+def test_profiler_surface_matches_core():
+    from tensorplay_gcu.gcu.profiler import ProfilerAction
+
+    assert kineto_available()
+    assert ProfilerActivity.CPU in supported_activities()
+    step_fn = schedule(wait=0, warmup=1, active=1, repeat=1)
+    assert step_fn(0) == ProfilerAction.WARMUP
+    assert step_fn(1) == ProfilerAction.RECORD
+    assert step_fn(2) == ProfilerAction.NONE
+
+
+def test_execution_trace_observer(tmp_path):
+    warmup = tp.randn(4, 4, device="gcu")
+    with profile_gcu():
+        (warmup + warmup).sum()
+
+    target = tmp_path / "observer.json"
+    observer = ExecutionTraceObserver().register_callback(str(target))
+    assert observer.is_registered
+    assert not observer.is_running()
+
+    observer.start()
+    assert observer.is_running()
+    (tp.ones(4, 4, device="gcu") + 1).sum()
+    observer.stop()
+
+    assert not observer.is_running()
+    assert target.exists()
+    assert "traceEvents" in json.loads(target.read_text())
+
+    observer.unregister_callback()
+    assert not observer.is_registered

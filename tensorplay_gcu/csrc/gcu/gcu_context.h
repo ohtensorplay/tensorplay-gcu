@@ -12,6 +12,8 @@
 #include <mutex>
 #include <utility>
 
+#include "Exception.h"
+
 #if defined(TP_GCU_SIMULATION)
 
 namespace gcu_sdk {

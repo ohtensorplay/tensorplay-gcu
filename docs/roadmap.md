@@ -72,10 +72,12 @@ real hardware or the vendor software stack.
 
 The backend was built from source against a TopsRider stack with one GCU
 device and the full suite was run on the vendor path (no host adapters):
-50 passed and 10 skipped, the skipped cases being the multi-card ones. The
+54 passed and 10 skipped, the skipped cases being the multi-card ones. The
 vendor build links the runtime, operator and collective libraries, uses the
 runtime allocator, streams and events, and stages operands between device
-memory and the compute kernels.
+memory and the compute kernels. A store-backed group joins a real
+communicator and runs broadcast, all-reduce, all-gather and barrier on it; the
+single-device machine exercises the one-rank form of that path.
 
 ## Hardware-dependent work
 
@@ -86,14 +88,16 @@ integration before they can be called complete:
   compute on staged host buffers. The calls exist behind
   `TP_GCU_USE_TOPSATEN=1`; they need per-device stream setup before they can
   become the default.
-- ECCL transport; the local fallback reduces registered device buffers.
+- Multi-rank communication: the communicator bootstrap needs one process per
+  device, so it can only be exercised end to end on a machine with several
+  cards.
 - Actual peer-access capability and device-to-device bandwidth.
 - Profiler timestamps from hardware events rather than the host clock.
 
 ## Next steps
 
-1. Run the multi-card cases on a machine with at least two GCU devices.
-2. Replace the local collective fallback with the ECCL entry points.
-3. Add more fused kernels for the operator families that currently use the
+1. Run the multi-card cases on a machine with at least two GCU devices,
+   including the store-backed communicator with one process per device.
+2. Add more fused kernels for the operator families that currently use the
    host fallback.
-4. Expand the compiler hook to cover dynamic shapes and buffer reuse.
+3. Expand the compiler hook to cover dynamic shapes and buffer reuse.

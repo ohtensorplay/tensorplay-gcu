@@ -85,3 +85,36 @@ def test_allgather():
     expected = [float(i) for i in range(world) for _ in range(chunk)]
     for output in outputs:
         assert output.tolist() == pytest.approx(expected)
+
+
+def test_eccl_communicator_single_rank():
+    """A store-backed group joins a real communicator and runs collectives."""
+    from tensorplay.distributed import HashStore
+
+    from tensorplay_gcu.distributed import is_available
+
+    if not is_available():
+        pytest.skip("the communication library is not installed")
+
+    group = ProcessGroupECCL(HashStore(), 0, 1)
+    try:
+        group.barrier()
+
+        reduced = tp.ones(4, device="gcu")
+        group.allreduce(reduced)
+        assert tp.allclose(reduced.cpu(), tp.ones(4))
+
+        averaged = tp.full((3,), 6.0, device="gcu")
+        group.allreduce(averaged, average=True)
+        assert tp.allclose(averaged.cpu(), tp.full((3,), 6.0))
+
+        source = tp.tensor([1.0, 2.0, 3.0], device="gcu")
+        gathered = tp.empty(3, device="gcu")
+        group.allgather(gathered, source)
+        assert tp.allclose(gathered.cpu(), source.cpu())
+
+        broadcast = tp.tensor([7.0, 8.0], device="gcu")
+        group.broadcast(broadcast, root=0)
+        assert tp.allclose(broadcast.cpu(), tp.tensor([7.0, 8.0]))
+    finally:
+        del group

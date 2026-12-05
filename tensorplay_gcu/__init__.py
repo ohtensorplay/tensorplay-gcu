@@ -114,8 +114,14 @@ def _bind(lib: ctypes.CDLL) -> None:
     lib.tp_gcu_autocast_dtype.restype = ctypes.c_int
     lib.tp_gcu_set_autocast_dtype.argtypes = [ctypes.c_int]
     lib.tp_gcu_dist_available.restype = ctypes.c_int
+    lib.tp_gcu_eccl_unique_id.argtypes = [ctypes.c_char_p, ctypes.c_int]
+    lib.tp_gcu_eccl_unique_id.restype = ctypes.c_int
     lib.tp_gcu_group_create.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
     lib.tp_gcu_group_create.restype = ctypes.c_void_p
+    lib.tp_gcu_group_create_eccl.argtypes = [
+        ctypes.c_char_p, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+    ]
+    lib.tp_gcu_group_create_eccl.restype = ctypes.c_void_p
     lib.tp_gcu_group_set_peers.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p), ctypes.c_int]
     lib.tp_gcu_group_destroy.argtypes = [ctypes.c_void_p]
     lib.tp_gcu_group_barrier.argtypes = [ctypes.c_void_p]

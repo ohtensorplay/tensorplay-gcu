@@ -100,6 +100,12 @@ import tensorplay_gcu          # registers the "eccl" backend on import
 dist.init_process_group("eccl", rank=rank, world_size=world_size)
 ```
 
+A store-backed group bootstraps a communicator: rank 0 publishes the unique id
+and every rank joins with its own device index. The collective library is
+loaded at run time from `libeccl.so` (override the name with
+`TP_GCU_ECCL_LIB`); when it is absent, groups keep the local transport that
+reduces registered device buffers.
+
 ## Testing
 
 The suite runs against the host adapters, so it needs no accelerator:

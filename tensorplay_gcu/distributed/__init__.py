@@ -13,18 +13,53 @@ __all__ = ["is_available", "register", "ProcessGroupECCL"]
 
 _REGISTERED = False
 
+_UNIQUE_ID_BYTES = 128
+
+
+def _eccl_available() -> bool:
+    return bool(_library().tp_gcu_dist_available())
+
+
+def _eccl_unique_id() -> bytes:
+    buffer = ctypes.create_string_buffer(_UNIQUE_ID_BYTES)
+    if not _library().tp_gcu_eccl_unique_id(buffer, _UNIQUE_ID_BYTES):
+        raise RuntimeError("gcu: could not obtain a communication unique id")
+    return buffer.raw
+
 
 class ProcessGroupECCL:
-    """Collective group backed by the runtime's communication library."""
+    """Collective group backed by the runtime's communication library.
+
+    With a ``store`` the group bootstraps a real communicator: rank 0 publishes
+    the unique id and every rank joins with its own device index. Without one
+    the group keeps the local transport, where each rank registers a tensor
+    pointer and the reduction reads those buffers directly.
+    """
 
     def __init__(self, store, rank: int, world_size: int, timeout=None) -> None:
         self.store = store
         self.rank = int(rank)
         self.world_size = int(world_size)
         self.timeout = timeout
-        self._handle = _library().tp_gcu_group_create(
-            ctypes.c_void_p(), self.rank, self.world_size
-        )
+        self._uses_eccl = False
+        self._handle = None
+        if store is not None and _eccl_available():
+            key = "eccl/unique_id"
+            if self.rank == 0:
+                unique_id = _eccl_unique_id()
+                store.set(key, unique_id)
+            else:
+                unique_id = store.get(key)
+            handle = _library().tp_gcu_group_create_eccl(
+                unique_id, self.rank, self.world_size, runtime.current_device()
+            )
+            if handle:
+                self._handle = handle
+                self._uses_eccl = True
+        if self._handle is None:
+            self._handle = _library().tp_gcu_group_create(
+                ctypes.c_void_p(), self.rank, self.world_size
+            )
         if not self._handle:
             raise RuntimeError("could not create the GCU communication group")
 
@@ -48,6 +83,8 @@ class ProcessGroupECCL:
 
     def _register_peers(self, tensors, local=None) -> None:
         """Publish one tensor per rank so the local transport can reduce them."""
+        if self._uses_eccl:
+            return
         if not isinstance(tensors, (list, tuple)):
             tensors = [tensors]
         pointers = (ctypes.c_void_p * len(tensors))(
@@ -105,8 +142,8 @@ def _dtype_code(tensor) -> int:
 
 
 def is_available() -> bool:
-    """Whether the collective library is part of this build."""
-    return bool(_library().tp_gcu_dist_available())
+    """Whether the communication library is present in this environment."""
+    return _eccl_available()
 
 
 def register() -> None:

@@ -78,15 +78,23 @@ def _validate(x: tp.Tensor, weight: tp.Tensor) -> None:
 
 
 @library.custom_op("acme::rmsnorm", mutates_args=())
-def rmsnorm(x: tp.Tensor, weight: tp.Tensor, eps: float = EPS) -> tp.Tensor:
-    """RMSNorm over the last dimension, with an explicit weight."""
+def rmsnorm(
+    x: tp.Tensor, weight: tp.Tensor, eps: float = EPS, /
+) -> tp.Tensor:
+    """RMSNorm over the last dimension, with an explicit weight.
+
+    ``eps`` stays positional so the registered backward always receives it;
+    the operator's setup hook only sees positional arguments.
+    """
 
     _validate(x, weight)
     return _reference(x, weight, eps)
 
 
 @library.register_kernel("acme::rmsnorm")
-def _rmsnorm_gcu(x: tp.Tensor, weight: tp.Tensor, eps: float = EPS) -> tp.Tensor:
+def _rmsnorm_gcu(
+    x: tp.Tensor, weight: tp.Tensor, eps: float = EPS, /
+) -> tp.Tensor:
     _validate(x, weight)
 
     # Dtypes and layouts the kernel does not handle keep the portable body.
@@ -124,6 +132,7 @@ def _setup_context(ctx, inputs, output) -> None:
     x, weight = inputs[0], inputs[1]
     ctx.save_for_backward(x, weight)
     ctx.eps = inputs[2] if len(inputs) > 2 else EPS
+    ctx.n_inputs = len(inputs)
 
 
 def _backward(ctx, grad: tp.Tensor):
@@ -142,7 +151,9 @@ def _backward(ctx, grad: tp.Tensor):
     )
     # dL/dw = sum over every leading dimension of (x * rstd * g)
     gw = (x * rstd * grad).reshape(-1, cols).sum(dim=0)
-    return gx, gw, None
+    # ``eps`` is a float; a positional call contributes one trailing None.
+    extra = max(0, getattr(ctx, "n_inputs", 2) - 2)
+    return (gx, gw, *([None] * extra))
 
 
 library.register_autograd(

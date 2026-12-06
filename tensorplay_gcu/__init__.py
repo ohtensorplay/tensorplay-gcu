@@ -136,13 +136,59 @@ def _bind(lib: ctypes.CDLL) -> None:
     lib.tp_gcu_group_create_eccl.restype = ctypes.c_void_p
     lib.tp_gcu_group_set_peers.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p), ctypes.c_int]
     lib.tp_gcu_group_destroy.argtypes = [ctypes.c_void_p]
+    lib.tp_gcu_group_comm_stream.argtypes = [ctypes.c_void_p]
+    lib.tp_gcu_group_comm_stream.restype = ctypes.c_void_p
+    lib.tp_gcu_group_wait.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    lib.tp_gcu_group_synchronize.argtypes = [ctypes.c_void_p]
+    lib.tp_gcu_group_query.argtypes = [ctypes.c_void_p]
+    lib.tp_gcu_group_query.restype = ctypes.c_int
     lib.tp_gcu_group_barrier.argtypes = [ctypes.c_void_p]
     lib.tp_gcu_broadcast.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int,
                                      ctypes.c_int, ctypes.c_int, ctypes.c_void_p]
+    lib.tp_gcu_broadcast_async.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int,
+                                           ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_int]
     lib.tp_gcu_allreduce.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int,
                                      ctypes.c_int, ctypes.c_int, ctypes.c_void_p]
+    lib.tp_gcu_allreduce_async.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int,
+                                           ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_int]
     lib.tp_gcu_allgather.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int,
                                      ctypes.c_int, ctypes.c_int, ctypes.c_void_p]
+    lib.tp_gcu_allgather_async.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int,
+                                           ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_int]
+    lib.tp_gcu_reduce_scatter.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int,
+                                          ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                                          ctypes.c_void_p, ctypes.c_int]
+    lib.tp_gcu_send.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int,
+                                ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_int]
+    lib.tp_gcu_recv.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int,
+                                ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_int]
+    lib.tp_gcu_group_start.argtypes = []
+    lib.tp_gcu_group_end.argtypes = []
+    lib.tp_gcu_fused_add_rms_norm.argtypes = [
+        ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+        ctypes.c_int64, ctypes.c_int64, ctypes.c_int, ctypes.c_float,
+    ]
+    lib.tp_gcu_fused_add_rms_norm.restype = ctypes.c_int
+    lib.tp_gcu_fused_swiglu.argtypes = [
+        ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int64, ctypes.c_int64, ctypes.c_int,
+    ]
+    lib.tp_gcu_fused_swiglu.restype = ctypes.c_int
+    lib.tp_gcu_fused_rope.argtypes = [
+        ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+        ctypes.c_int64, ctypes.c_int64, ctypes.c_int64, ctypes.c_int64, ctypes.c_int64,
+        ctypes.c_int, ctypes.c_int,
+    ]
+    lib.tp_gcu_fused_rope.restype = ctypes.c_int
+    lib.tp_gcu_fp8_quantize.argtypes = [
+        ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+        ctypes.c_int64, ctypes.c_int, ctypes.c_int,
+    ]
+    lib.tp_gcu_fp8_quantize.restype = ctypes.c_int
+    lib.tp_gcu_fp8_dequantize.argtypes = [
+        ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+        ctypes.c_int64, ctypes.c_int, ctypes.c_int,
+    ]
+    lib.tp_gcu_fp8_dequantize.restype = ctypes.c_int
     lib.tp_gcu_op_count.restype = ctypes.c_int64
     lib.tp_gcu_op_dump.restype = ctypes.c_char_p
     lib.tp_gcu_enter_dump_op_name_scope.argtypes = []

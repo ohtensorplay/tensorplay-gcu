@@ -10,6 +10,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <thread>
+#include <unordered_map>
 #include <utility>
 
 #include "Exception.h"
@@ -352,8 +354,26 @@ inline Stream create_stream(int device, int) {
     return stream;
 }
 
+inline std::pair<std::mutex, std::unordered_map<Stream, topsEvent_t>>& stream_query_state() {
+    static std::pair<std::mutex, std::unordered_map<Stream, topsEvent_t>> state;
+    return state;
+}
+
+inline void clear_stream_query_event(Stream stream) {
+    auto& [mu, map] = stream_query_state();
+    std::lock_guard<std::mutex> lock(mu);
+    auto it = map.find(stream);
+    if (it != map.end()) {
+        if (it->second != nullptr) topsEventDestroy(it->second);
+        map.erase(it);
+    }
+}
+
 inline void destroy_stream(Stream stream, int) {
-    if (stream != nullptr) topsStreamDestroy(stream);
+    if (stream != nullptr) {
+        clear_stream_query_event(stream);
+        topsStreamDestroy(stream);
+    }
 }
 
 inline Stream current_stream(int device) {
@@ -371,13 +391,72 @@ inline void sync_stream(Stream stream, int device) {
     const int prev = current_device();
     if (device >= 0 && device != prev) set_device(device);
     topsStreamSynchronize(stream);
+    clear_stream_query_event(stream);
     if (device >= 0 && device != prev) set_device(prev);
 }
 
 inline bool query_stream(Stream stream, int device) {
     const int prev = current_device();
     if (device >= 0 && device != prev) set_device(device);
-    const bool ready = (topsStreamQuery(stream) == topsSuccess);
+    const topsError_t err = topsStreamQuery(stream);
+    if (err == topsSuccess) {
+        clear_stream_query_event(stream);
+        if (device >= 0 && device != prev) set_device(prev);
+        return true;
+    }
+    if (err != topsErrorNotSupported) {
+        if (device >= 0 && device != prev) set_device(prev);
+        return false;
+    }
+    // GCU300 runtime returns topsErrorNotSupported on topsStreamQuery; fall back
+    // to a non-timing probe event on the target stream.
+    auto& [mu, map] = stream_query_state();
+    topsEvent_t evt = nullptr;
+    bool newly_armed = false;
+    {
+        std::lock_guard<std::mutex> lock(mu);
+        auto it = map.find(stream);
+        if (it != map.end()) {
+            evt = it->second;
+        } else {
+            if (topsEventCreateWithFlags(&evt, topsEventDisableTiming) == topsSuccess &&
+                evt != nullptr && topsEventRecord(evt, stream) == topsSuccess) {
+                map.emplace(stream, evt);
+                newly_armed = true;
+            } else {
+                if (evt != nullptr) topsEventDestroy(evt);
+                evt = nullptr;
+            }
+        }
+    }
+    bool ready = false;
+    if (evt != nullptr) {
+        if (topsEventQuery(evt) == topsSuccess) {
+            ready = true;
+        } else if (newly_armed) {
+            const auto deadline =
+                std::chrono::steady_clock::now() + std::chrono::milliseconds(5);
+            for (int i = 0; std::chrono::steady_clock::now() < deadline; ++i) {
+                if (topsEventQuery(evt) == topsSuccess) {
+                    ready = true;
+                    break;
+                }
+                if (i < 16) {
+                    std::this_thread::yield();
+                } else {
+                    std::this_thread::sleep_for(std::chrono::microseconds(50));
+                }
+            }
+        }
+        if (ready) {
+            std::lock_guard<std::mutex> lock(mu);
+            auto it = map.find(stream);
+            if (it != map.end() && it->second == evt) {
+                topsEventDestroy(evt);
+                map.erase(it);
+            }
+        }
+    }
     if (device >= 0 && device != prev) set_device(prev);
     return ready;
 }

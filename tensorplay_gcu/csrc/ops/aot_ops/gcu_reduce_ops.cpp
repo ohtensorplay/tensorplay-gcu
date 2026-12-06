@@ -1,5 +1,6 @@
 // Reductions, softmax and their autograd-facing variants.
 
+#include <algorithm>
 #include <vector>
 
 #include "gcu/gcu_caching_allocator.h"
@@ -27,20 +28,36 @@ Tensor reduced(const Tensor& self, const std::vector<int64_t>& dim, bool keepdim
         launch_reduce_all(self, out, op);
         return out;
     }
-    std::vector<int64_t> sizes;
-    const auto original = self.sizes().vec();
-    for (size_t i = 0; i < original.size(); ++i) {
-        bool reduced_axis = false;
-        for (int64_t axis : dim) {
-            int64_t resolved = axis < 0 ? axis + static_cast<int64_t>(original.size()) : axis;
-            if (resolved == static_cast<int64_t>(i)) reduced_axis = true;
-        }
-        if (!reduced_axis) sizes.push_back(original[i]);
-        else if (keepdim) sizes.push_back(1);
+    const int64_t rank = static_cast<int64_t>(self.sizes().size());
+    std::vector<int64_t> axes;
+    axes.reserve(dim.size());
+    for (int64_t axis : dim) {
+        int64_t resolved = axis < 0 ? axis + rank : axis;
+        axes.push_back(resolved);
     }
-    Tensor out = result_on(self, sizes, dtype);
-    launch_reduce(self, out, dim[0], op, keepdim);
-    return out;
+    // Reduce from highest axis index to lowest so squeezing a dimension never
+    // shifts the indices of remaining axes.
+    std::sort(axes.begin(), axes.end(), std::greater<int64_t>());
+    axes.erase(std::unique(axes.begin(), axes.end()), axes.end());
+
+    Tensor current = self;
+    for (size_t step = 0; step < axes.size(); ++step) {
+        const int64_t axis = axes[step];
+        const auto cur_sizes = current.sizes().vec();
+        std::vector<int64_t> next_sizes;
+        next_sizes.reserve(cur_sizes.size());
+        for (size_t i = 0; i < cur_sizes.size(); ++i) {
+            if (static_cast<int64_t>(i) == axis) {
+                if (keepdim) next_sizes.push_back(1);
+            } else {
+                next_sizes.push_back(cur_sizes[i]);
+            }
+        }
+        Tensor next = result_on(current, next_sizes, dtype);
+        launch_reduce(current, next, axis, op, keepdim);
+        current = next;
+    }
+    return current;
 }
 
 Tensor softmax_like(const Tensor& self, int64_t dim, DType dtype, bool log) {

@@ -307,6 +307,15 @@ bool vendor_launch_strided_copy(Tensor& dst, const Tensor& src) {
 
 bool vendor_launch_cast(const Tensor& src, Tensor& dst) {
     if (!direct_launches_enabled()) return false;
+    if (is_gcu300() &&
+        (src.dtype() == ScalarType::Float8_e4m3fn ||
+         src.dtype() == ScalarType::Float8_e5m2 ||
+         src.dtype() == ScalarType::Float8_e8m0fnu ||
+         dst.dtype() == ScalarType::Float8_e4m3fn ||
+         dst.dtype() == ScalarType::Float8_e5m2 ||
+         dst.dtype() == ScalarType::Float8_e8m0fnu)) {
+        return false;
+    }
     if (!supported(dst) || !supported(src)) return false;
     if (!src.is_contiguous() || !dst.is_contiguous()) return false;
     TensorView target(dst);

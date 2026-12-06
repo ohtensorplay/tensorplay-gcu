@@ -9,7 +9,7 @@ import tensorplay.distributed as dist
 
 from .. import _library, runtime
 
-__all__ = ["is_available", "register", "ProcessGroupECCL"]
+__all__ = ["is_available", "register", "ProcessGroupECCL", "ECCLWork"]
 
 _REGISTERED = False
 
@@ -27,8 +27,28 @@ def _eccl_unique_id() -> bytes:
     return buffer.raw
 
 
+class ECCLWork:
+    """Async handle for a collective launched on the group's comm stream."""
+
+    def __init__(self, group_handle: int, device: int) -> None:
+        self._group_handle = group_handle
+        self._device = device
+
+    def wait(self, timeout=None) -> bool:
+        """Order the current compute stream after this collective completes."""
+        _library().tp_gcu_group_wait(self._group_handle, self._device)
+        return True
+
+    def synchronize(self) -> None:
+        """Block the host until this collective completes."""
+        _library().tp_gcu_group_synchronize(self._group_handle)
+
+    def is_completed(self) -> bool:
+        return bool(_library().tp_gcu_group_query(self._group_handle))
+
+
 class ProcessGroupECCL:
-    """Collective group backed by the runtime's communication library.
+    """Collective group backed by ECCL on a dedicated communication stream.
 
     With a ``store`` the group bootstraps a real communicator: rank 0 publishes
     the unique id and every rank joins with its own device index. Without one
@@ -72,6 +92,11 @@ class ProcessGroupECCL:
                 pass
             self._handle = None
 
+    @property
+    def comm_stream(self) -> int:
+        """Handle of the group's dedicated non-blocking communication stream."""
+        return _library().tp_gcu_group_comm_stream(self._handle)
+
     def size(self) -> int:
         return self.world_size
 
@@ -92,41 +117,103 @@ class ProcessGroupECCL:
         )
         _library().tp_gcu_group_set_peers(self._handle, pointers, len(tensors))
 
-    def broadcast(self, tensors, root: int = 0) -> None:
+    def broadcast(self, tensors, root: int = 0, async_op: bool = False):
         self._register_peers(tensors)
         local = tensors[self.rank] if isinstance(tensors, (list, tuple)) else tensors
-        _library().tp_gcu_broadcast(
+        dev = runtime.current_device()
+        _library().tp_gcu_broadcast_async(
             ctypes.c_void_p(local.data_ptr()),
             ctypes.c_int(local.numel()),
             ctypes.c_int(_dtype_code(local)),
             ctypes.c_int(root),
-            ctypes.c_int(runtime.current_device()),
+            ctypes.c_int(dev),
             self._handle,
+            ctypes.c_int(int(async_op)),
         )
+        return ECCLWork(self._handle, dev) if async_op else None
 
-    def allreduce(self, tensors, average: bool = False) -> None:
+    def allreduce(self, tensors, average: bool = False, async_op: bool = False):
         self._register_peers(tensors)
         local = tensors[self.rank] if isinstance(tensors, (list, tuple)) else tensors
-        _library().tp_gcu_allreduce(
+        dev = runtime.current_device()
+        _library().tp_gcu_allreduce_async(
             ctypes.c_void_p(local.data_ptr()),
             ctypes.c_int(local.numel()),
             ctypes.c_int(_dtype_code(local)),
             ctypes.c_int(int(average)),
-            ctypes.c_int(runtime.current_device()),
+            ctypes.c_int(dev),
             self._handle,
+            ctypes.c_int(int(async_op)),
         )
+        return ECCLWork(self._handle, dev) if async_op else None
 
-    def allgather(self, output, input, tensors=None) -> None:
+    def allgather(self, output, input, tensors=None, async_op: bool = False):
         if tensors is not None:
             self._register_peers(tensors)
-        _library().tp_gcu_allgather(
+        dev = runtime.current_device()
+        _library().tp_gcu_allgather_async(
             ctypes.c_void_p(output.data_ptr()),
             ctypes.c_void_p(input.data_ptr()),
             ctypes.c_int(input.numel()),
             ctypes.c_int(_dtype_code(input)),
-            ctypes.c_int(runtime.current_device()),
+            ctypes.c_int(dev),
             self._handle,
+            ctypes.c_int(int(async_op)),
         )
+        return ECCLWork(self._handle, dev) if async_op else None
+
+    def reduce_scatter(self, output, input, average: bool = False, tensors=None,
+                       async_op: bool = False):
+        if tensors is not None:
+            self._register_peers(tensors)
+        dev = runtime.current_device()
+        _library().tp_gcu_reduce_scatter(
+            ctypes.c_void_p(output.data_ptr()),
+            ctypes.c_void_p(input.data_ptr()),
+            ctypes.c_int(output.numel()),
+            ctypes.c_int(_dtype_code(output)),
+            ctypes.c_int(int(average)),
+            ctypes.c_int(dev),
+            self._handle,
+            ctypes.c_int(int(async_op)),
+        )
+        return ECCLWork(self._handle, dev) if async_op else None
+
+    def send(self, tensor, dst: int, async_op: bool = False):
+        dev = runtime.current_device()
+        _library().tp_gcu_send(
+            ctypes.c_void_p(tensor.data_ptr()),
+            ctypes.c_int(tensor.numel()),
+            ctypes.c_int(_dtype_code(tensor)),
+            ctypes.c_int(dst),
+            ctypes.c_int(dev),
+            self._handle,
+            ctypes.c_int(int(async_op)),
+        )
+        return ECCLWork(self._handle, dev) if async_op else None
+
+    def recv(self, tensor, src: int, tensors=None, async_op: bool = False):
+        if tensors is not None:
+            self._register_peers(tensors)
+        dev = runtime.current_device()
+        _library().tp_gcu_recv(
+            ctypes.c_void_p(tensor.data_ptr()),
+            ctypes.c_int(tensor.numel()),
+            ctypes.c_int(_dtype_code(tensor)),
+            ctypes.c_int(src),
+            ctypes.c_int(dev),
+            self._handle,
+            ctypes.c_int(int(async_op)),
+        )
+        return ECCLWork(self._handle, dev) if async_op else None
+
+    @staticmethod
+    def group_start() -> None:
+        _library().tp_gcu_group_start()
+
+    @staticmethod
+    def group_end() -> None:
+        _library().tp_gcu_group_end()
 
 
 _DTYPE_CODES = {}

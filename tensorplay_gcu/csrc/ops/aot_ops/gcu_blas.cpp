@@ -54,25 +54,85 @@ Tensor bmm_kernel(const Tensor& self, const Tensor& mat2) {
 
 Tensor matmul_kernel(const Tensor& self, const Tensor& other) {
     if (self.dim() == 2 && other.dim() == 2) return gemm(self, other);
-    if (self.dim() == 3 && other.dim() == 3) return bmm_kernel(self, other);
+    if (self.dim() == 3 && other.dim() == 3 && self.sizes()[0] == other.sizes()[0]) {
+        return bmm_kernel(self, other);
+    }
     if (other.dim() == 1) {
-        Tensor rhs = other.reshape({other.numel(), 1});
-        return gemm(self, rhs).reshape({self.sizes()[0]});
+        const int64_t K = other.numel();
+        Tensor rhs = other.reshape({K, 1});
+        if (self.dim() == 1) {
+            Tensor lhs = self.reshape({1, K});
+            return gemm(lhs, rhs).reshape({});
+        }
+        std::vector<int64_t> out_sizes(self.sizes().begin(), self.sizes().end() - 1);
+        const int64_t rows = self.numel() / K;
+        return gemm(self.reshape({rows, K}), rhs).reshape(out_sizes);
     }
     if (self.dim() == 1) {
-        Tensor lhs = self.reshape({1, self.numel()});
-        return gemm(lhs, other).reshape({other.sizes()[1]});
+        const int64_t K = self.numel();
+        Tensor lhs = self.reshape({1, K});
+        if (other.dim() == 2) {
+            return gemm(lhs, other).reshape({other.sizes()[1]});
+        }
+        const auto o_sizes = other.sizes();
+        const int64_t k_dim = o_sizes[other.dim() - 2];
+        const int64_t n_dim = o_sizes[other.dim() - 1];
+        std::vector<int64_t> rhs_sizes = {1};
+        rhs_sizes.insert(rhs_sizes.end(), o_sizes.begin(), o_sizes.end() - 2);
+        std::vector<int64_t> out_sizes(o_sizes.begin(), o_sizes.end() - 2);
+        out_sizes.push_back(n_dim);
+        const int64_t batch = other.numel() / (k_dim * n_dim);
+        Tensor rhs = other.reshape({batch, k_dim, n_dim});
+        Tensor b_lhs = lhs.reshape({1, 1, K}).expand({batch, 1, K}).contiguous();
+        Tensor out_b = empty_shape({batch, 1, n_dim}, self.dtype());
+        launch_batched_matmul(b_lhs, rhs, out_b);
+        return out_b.reshape(out_sizes);
     }
-    std::vector<int64_t> sizes = self.sizes().vec();
-    sizes.back() = other.sizes()[other.dim() - 1];
-    Tensor out = empty_shape(sizes, self.dtype());
-    const int64_t batch = self.numel() / (self.sizes()[self.dim() - 2] * self.sizes()[self.dim() - 1]);
-    Tensor lhs = self.reshape({batch, self.sizes()[self.dim() - 2], self.sizes()[self.dim() - 1]});
-    Tensor rhs = other.reshape({batch, other.sizes()[other.dim() - 2], other.sizes()[other.dim() - 1]});
-    Tensor batched = empty_shape({batch, lhs.sizes()[1], rhs.sizes()[2]}, self.dtype());
+    if (self.dim() > 2 && other.dim() == 2) {
+        const int64_t K = self.sizes()[self.dim() - 1];
+        const int64_t N = other.sizes()[1];
+        check(K == other.sizes()[0], "matmul shapes are not compatible");
+        std::vector<int64_t> out_sizes = self.sizes().vec();
+        out_sizes.back() = N;
+        const int64_t rows = self.numel() / K;
+        return gemm(self.reshape({rows, K}), other).reshape(out_sizes);
+    }
+
+    const int64_t s_rank = self.dim();
+    const int64_t o_rank = other.dim();
+    const int64_t m_dim = self.sizes()[s_rank - 2];
+    const int64_t k_dim = self.sizes()[s_rank - 1];
+    const int64_t n_dim = other.sizes()[o_rank - 1];
+    check(k_dim == other.sizes()[o_rank - 2], "matmul shapes are not compatible");
+
+    const int64_t sb_rank = s_rank - 2;
+    const int64_t ob_rank = o_rank - 2;
+    const int64_t b_rank = std::max(sb_rank, ob_rank);
+    std::vector<int64_t> batch_dims(static_cast<size_t>(b_rank), 1);
+    for (int64_t i = 0; i < b_rank; ++i) {
+        const int64_t sd = (i >= b_rank - sb_rank) ? self.sizes()[i - (b_rank - sb_rank)] : 1;
+        const int64_t od = (i >= b_rank - ob_rank) ? other.sizes()[i - (b_rank - ob_rank)] : 1;
+        check(sd == od || sd == 1 || od == 1, "matmul batch dimensions cannot be broadcast");
+        batch_dims[static_cast<size_t>(i)] = std::max(sd, od);
+    }
+    int64_t batch = 1;
+    for (int64_t d : batch_dims) batch *= d;
+
+    std::vector<int64_t> lhs_target = batch_dims;
+    lhs_target.push_back(m_dim);
+    lhs_target.push_back(k_dim);
+    std::vector<int64_t> rhs_target = batch_dims;
+    rhs_target.push_back(k_dim);
+    rhs_target.push_back(n_dim);
+    std::vector<int64_t> out_sizes = batch_dims;
+    out_sizes.push_back(m_dim);
+    out_sizes.push_back(n_dim);
+
+    Tensor lhs = self.expand(lhs_target).contiguous().reshape({batch, m_dim, k_dim});
+    Tensor rhs = other.expand(rhs_target).contiguous().reshape({batch, k_dim, n_dim});
+    Tensor batched = empty_shape({batch, m_dim, n_dim}, self.dtype());
     launch_batched_matmul(lhs, rhs, batched);
-    copy_device(out, batched.reshape(sizes));
-    return out;
+    return batched.reshape(out_sizes);
 }
 
 Tensor addmm_kernel(const Tensor& self, const Tensor& mat1, const Tensor& mat2,

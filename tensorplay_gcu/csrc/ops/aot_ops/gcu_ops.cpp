@@ -221,11 +221,6 @@ DType resolve_dtype(DType requested, DType fallback) {
         case ScalarType::ComplexDouble:
         case ScalarType::ComplexHalf:
         case ScalarType::BComplex32:
-        case ScalarType::Float8_e4m3fn:
-        case ScalarType::Float8_e5m2:
-        case ScalarType::Float8_e4m3fnuz:
-        case ScalarType::Float8_e5m2fnuz:
-        case ScalarType::Float8_e8m0fnu:
         case ScalarType::QInt8:
         case ScalarType::QUInt8:
         case ScalarType::QInt32:

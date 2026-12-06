@@ -19,6 +19,14 @@ from .random import (  # noqa: F401
     set_rng_state,
     set_rng_state_all,
 )
+from .efficient import (  # noqa: F401
+    fp8_dequantize,
+    fp8_quantize,
+    fused_add_rms_norm,
+    fused_rms_norm,
+    fused_rope,
+    fused_swiglu,
+)
 from .overrides import is_pinned, pin_memory  # noqa: F401
 from .streams import Event, Stream, current_stream, record_stream, stream, wait_event
 
@@ -54,7 +62,8 @@ from ..runtime import (  # noqa: F401
 __all__ = [
     "can_device_access_peer", "current_device", "current_stream", "default_generators",
     "device", "DeviceProperties", "device_count", "empty_cache", "enable_peer_access",
-    "Event", "Generator", "get_device_capability", "get_device_name",
+    "Event", "fp8_dequantize", "fp8_quantize", "fused_add_rms_norm", "fused_rms_norm",
+    "fused_rope", "fused_swiglu", "Generator", "get_device_capability", "get_device_name",
     "get_device_properties", "get_rng_state", "get_rng_state_all", "get_sip_count",
     "GCUGraph", "graph", "graph_pool_handle", "init", "initial_seed", "is_available",
     "is_bf16_supported", "is_current_stream_capturing", "is_initialized", "is_pinned",

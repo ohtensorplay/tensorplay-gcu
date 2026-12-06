@@ -2,6 +2,7 @@
 // registration below names the operators that run natively on the device.
 
 #include <algorithm>
+#include <cmath>
 #include <string>
 #include <vector>
 
@@ -29,15 +30,26 @@ Tensor unary(const Tensor& self, UnaryOp op, double scalar = 0.0) {
     return result;
 }
 
+bool is_floating_dt(DType dt) {
+    return dt == ScalarType::Float64 || dt == ScalarType::Float32 ||
+           dt == ScalarType::Float16 || dt == ScalarType::BFloat16;
+}
+
 DType binary_dtype(const Tensor& lhs, const Tensor& rhs, bool scalar_float = false) {
-    if (lhs.dtype() == ScalarType::Float64 || rhs.dtype() == ScalarType::Float64) {
-        return ScalarType::Float64;
-    }
-    if (scalar_float || lhs.dtype() == ScalarType::Float32 ||
-        rhs.dtype() == ScalarType::Float32) {
+    const DType a = lhs.dtype();
+    const DType b = rhs.dtype();
+    if (a == ScalarType::Float64 || b == ScalarType::Float64) return ScalarType::Float64;
+    if (a == ScalarType::Float32 || b == ScalarType::Float32) return ScalarType::Float32;
+    if ((a == ScalarType::Float16 && b == ScalarType::BFloat16) ||
+        (a == ScalarType::BFloat16 && b == ScalarType::Float16)) {
         return ScalarType::Float32;
     }
-    return lhs.dtype();
+    if (a == ScalarType::BFloat16 || b == ScalarType::BFloat16) return ScalarType::BFloat16;
+    if (a == ScalarType::Float16 || b == ScalarType::Float16) return ScalarType::Float16;
+    if (scalar_float) return ScalarType::Float32;
+    if (a == ScalarType::Int64 || b == ScalarType::Int64) return ScalarType::Int64;
+    if (a == ScalarType::Int32 || b == ScalarType::Int32) return ScalarType::Int32;
+    return a;
 }
 
 std::vector<int64_t> broadcast_shape(const Tensor& a, const Tensor& b) {
@@ -154,9 +166,7 @@ Tensor gelu_kernel(const Tensor& self, const std::string&) {
 
 Tensor affine_kernel(const Tensor& self, double scale, double bias) {
     DType dtype = self.dtype();
-    if (scale != 1.0 &&
-        (dtype == ScalarType::Float16 || dtype == ScalarType::BFloat16 ||
-         dtype == ScalarType::Int32 || dtype == ScalarType::Int64)) {
+    if (!is_floating_dt(dtype) && (scale != 1.0 || bias != std::floor(bias))) {
         dtype = ScalarType::Float32;
     }
     Tensor result = make_result(self, dtype);

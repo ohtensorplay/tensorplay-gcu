@@ -47,6 +47,9 @@ inline topsatenDataType_t dtype_of(DType dtype) {
         case ScalarType::Float32: return TOPSATEN_DATA_FP32;
         case ScalarType::Float16: return TOPSATEN_DATA_FP16;
         case ScalarType::BFloat16: return TOPSATEN_DATA_BF16;
+        case ScalarType::Float8_e4m3fn: return TOPSATEN_DATA_FP8E4M3;
+        case ScalarType::Float8_e5m2: return TOPSATEN_DATA_FP8E5M2;
+        case ScalarType::Float8_e8m0fnu: return TOPSATEN_DATA_FP8UE8M0;
         case ScalarType::Int64: return TOPSATEN_DATA_I64;
         case ScalarType::UInt64: return TOPSATEN_DATA_U64;
         case ScalarType::Int32: return TOPSATEN_DATA_I32;

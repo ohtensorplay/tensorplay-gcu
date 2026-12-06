@@ -81,4 +81,35 @@ def apply_overrides() -> None:
     tp.Tensor.record_stream = _tensor_record_stream
     tp.Tensor.pin_memory = _tensor_pin_memory
     tp.Tensor.is_pinned = _tensor_is_pinned
+    # Enable fused RMSNorm autograd path for GCU in tensorplay.nn.functional.
+    fused_devs = getattr(tp.nn.functional, "_FUSED_RMS_NORM_DEVICES", None)
+    if isinstance(fused_devs, set):
+        fused_devs.add("gcu")
+    elif isinstance(fused_devs, (tuple, frozenset)):
+        tp.nn.functional._FUSED_RMS_NORM_DEVICES = tuple(set(fused_devs) | {"gcu"})
+
+    # Advertise GCU support for fused / foreach / capturable optimizers.
+    from tensorplay.utils import _foreach_utils as _fu
+    from tensorplay.optim import optimizer as _opt_mod
+
+    def _extend_devices(orig_fn):
+        def _wrapped(*args, **kwargs):
+            devs = list(orig_fn(*args, **kwargs))
+            if "gcu" not in devs:
+                devs.append("gcu")
+            return devs
+        return _wrapped
+
+    for mod, name in (
+        (_fu, "_get_fused_kernels_supported_devices"),
+        (_fu, "_get_foreach_kernels_supported_devices"),
+        (_opt_mod, "_get_fused_kernels_supported_devices"),
+        (_opt_mod, "_get_foreach_kernels_supported_devices"),
+        (_opt_mod, "_get_capturable_supported_devices"),
+    ):
+        orig = getattr(mod, name, None)
+        if callable(orig) and not getattr(orig, "_gcu_wrapped", False):
+            wrapped = _extend_devices(orig)
+            wrapped._gcu_wrapped = True
+            setattr(mod, name, wrapped)
     _APPLIED = True

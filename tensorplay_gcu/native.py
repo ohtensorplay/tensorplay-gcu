@@ -176,8 +176,6 @@ def load(
         registered with ``TP_GCU_LIBRARY_IMPL`` are live.
     """
 
-    from tensorplay.utils import cpp_extension
-
     if not isinstance(name, str) or not name.isidentifier():
         raise ValueError(
             f"extension name must be a valid Python identifier, got {name!r}"
@@ -222,6 +220,8 @@ def load(
 
     ldflags = _as_flag_list(extra_ldflags, name="extra_ldflags")
     ldflags.extend(sdk_link_flags(eccl=link_eccl))
+
+    from tensorplay.utils import cpp_extension
 
     return cpp_extension.load(
         name,

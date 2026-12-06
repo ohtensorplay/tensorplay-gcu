@@ -124,6 +124,57 @@ print(z.cpu().shape, float(loss.cpu()))
 其余算子通过 `cpu_fallback::register_host_fallbacks` 在主机的通用回退中执行，
 因此**任何模型都能运行**；设备不支持的数据类型同样走主机路径。
 
+## 自定义算子
+
+后端把 GCU 设备槽完整暴露给 TensorPlay 的自定义算子层：新算子只需声明一次，
+再挂上设备内核，无需改动框架：
+
+```python
+import tensorplay as tp
+import tensorplay_gcu
+from tensorplay_gcu import library
+
+tensorplay_gcu.load()
+
+@library.custom_op("acme::scaled_relu", mutates_args=())
+def scaled_relu(x: tp.Tensor, scale: float) -> tp.Tensor:
+    return (x * scale).relu()            # 设备无关的参考实现
+
+@library.register_kernel("acme::scaled_relu")   # 默认注册到 GCU 槽
+def _scaled_relu_gcu(x, scale):
+    return (x * scale).relu()            # 设备内核
+
+@library.register_fake("acme::scaled_relu")
+def _scaled_relu_meta(x, scale):
+    return x.new_empty(x.shape)
+```
+
+`library` 同时提供 `register_autograd`、`register_vmap`、
+`register_autocast` 与 `opcheck`；`register_kernel` 接受 `"gcu"`、
+`"privateuseone"`、`"PrivateUse1"` 三种写法。
+
+原生内核使用与后端完全相同的 TopsRider 工具链编译：
+
+```python
+from tensorplay_gcu import native
+
+lib = native.load("acme_gcu_ops", ["csrc/acme_scale.cpp"])
+kernel = native.function(
+    lib, "acme_scale_f32",
+    [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int64, ctypes.c_float],
+)
+```
+
+`native.load` 会自动追加厂商头文件、`-ltopsrt`/`-ltopsaten`、rpath 与构建缓存。
+包内附带的 [`tp_gcu_custom_op.h`](tensorplay_gcu/include/tp_gcu_custom_op.h) 提供
+`TP_GCU_LIBRARY_IMPL(NAME)` 用于 dispatcher 注册。预编译的自定义算库可在启动时
+通过 `TENSORPLAY_GCU_CUSTOM_OPS`（`:` 分隔的文件或目录）加载。
+
+完整指南见 [docs/custom-operators.md](docs/custom-operators.md)。完整融合算子示例见
+[`examples/custom_ops`](examples/custom_ops/rmsnorm.py)，
+[`benchmarks/custom_ops.py`](benchmarks/custom_ops.py) 可测自定义算子分发开销与
+融合吞吐。
+
 ## 分布式（ECCL）
 
 `dist.init_process_group("eccl")` 选择一个在 GCU 张量上通过燧原 **ECCL** 运行集合

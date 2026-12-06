@@ -131,6 +131,61 @@ Everything else runs on the host through
 `cpu_fallback::register_host_fallbacks`, so **every model runs**; data types
 the device does not support also take the host path.
 
+## Custom operators
+
+The backend exposes the GCU slot to TensorPlay's custom-operator layer, so a
+new operation can be declared once and given a device kernel without touching
+the framework:
+
+```python
+import tensorplay as tp
+import tensorplay_gcu
+from tensorplay_gcu import library
+
+tensorplay_gcu.load()
+
+@library.custom_op("acme::scaled_relu", mutates_args=())
+def scaled_relu(x: tp.Tensor, scale: float) -> tp.Tensor:
+    return (x * scale).relu()          # portable reference body
+
+@library.register_kernel("acme::scaled_relu")   # defaults to the GCU slot
+def _scaled_relu_gcu(x, scale):
+    return (x * scale).relu()          # device kernel
+
+@library.register_fake("acme::scaled_relu")
+def _scaled_relu_meta(x, scale):
+    return x.new_empty(x.shape)
+```
+
+`library` also covers `register_autograd`, `register_vmap`,
+`register_autocast` and `opcheck`; `register_kernel` accepts `"gcu"`,
+`"privateuseone"` and `"PrivateUse1"`.
+
+Native kernels are built against the same TopsRider stack as the backend:
+
+```python
+from tensorplay_gcu import native
+
+lib = native.load("acme_gcu_ops", ["csrc/acme_scale.cpp"])
+kernel = native.function(
+    lib, "acme_scale_f32",
+    [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int64, ctypes.c_float],
+)
+```
+
+`native.load` adds the vendor include paths, `-ltopsrt`/`-ltopsaten`, the
+rpath and the build cache. The shipped
+[`tp_gcu_custom_op.h`](tensorplay_gcu/include/tp_gcu_custom_op.h) provides
+`TP_GCU_LIBRARY_IMPL(NAME)` for dispatcher registration. Prebuilt custom-op
+libraries can be loaded at startup from `TENSORPLAY_GCU_CUSTOM_OPS`
+(`:`-separated files or directories).
+
+See [docs/custom-operators.md](docs/custom-operators.md) for the full guide.
+A complete fused example is in
+[`examples/custom_ops`](examples/custom_ops/rmsnorm.py), and
+[`benchmarks/custom_ops.py`](benchmarks/custom_ops.py) reports custom-op
+dispatch cost and fused throughput.
+
 ## Distributed (ECCL)
 
 `dist.init_process_group("eccl")` selects a process group that runs the

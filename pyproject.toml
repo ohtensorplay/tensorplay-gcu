@@ -33,7 +33,7 @@ packages = [
 ]
 
 [tool.setuptools.package-data]
-"tensorplay_gcu" = ["csrc/**/*.cpp", "csrc/**/*.h", "csrc/**/*.hpp"]
+"tensorplay_gcu" = ["csrc/**/*.cpp", "csrc/**/*.h", "csrc/**/*.hpp", "include/*.h"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

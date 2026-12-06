@@ -35,6 +35,9 @@ __all__ = [
     "gcu_home",
     "is_loaded",
     "load",
+    "load_custom_ops",
+    "library",
+    "native",
     "simulation",
 ]
 
@@ -236,6 +239,47 @@ def load(verbose: bool = False) -> None:
         from . import distributed as _distributed
 
         _distributed.register()
+
+        # Prebuilt custom-op libraries named by TENSORPLAY_GCU_CUSTOM_OPS are
+        # loaded after every built-in registration, so their kernels take
+        # precedence without depending on import order.
+        from . import native as _native
+
+        _native.load_from_env()
+
+
+def load_custom_ops(*paths: str, strict: bool = True) -> None:
+    """Load prebuilt native custom-operator libraries.
+
+    Each path is a shared library or a directory of shared libraries.  This is
+    the explicit form of ``TENSORPLAY_GCU_CUSTOM_OPS``; it requires the
+    backend to be loaded first::
+
+        import tensorplay_gcu
+        tensorplay_gcu.load()
+        tensorplay_gcu.load_custom_ops("/opt/acme/libacme_gcu_ops.so")
+
+    See :mod:`tensorplay_gcu.native` for the build path that produces these
+    libraries, and :mod:`tensorplay_gcu.library` for the Python half of a
+    custom operator.
+    """
+
+    from . import native
+
+    native.load_custom_op_libraries(*paths, strict=strict)
+
+
+def __getattr__(name: str):
+    # Keep ``import tensorplay_gcu`` cheap: the custom-op helpers are loaded
+    # only when the caller reaches for them, after ``load()`` has named the
+    # device and registered the backend.
+    if name in ("library", "native"):
+        import importlib
+
+        module = importlib.import_module(f"{__name__}.{name}")
+        globals()[name] = module
+        return module
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def _autoload() -> None:

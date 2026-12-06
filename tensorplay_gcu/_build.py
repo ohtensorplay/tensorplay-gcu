@@ -24,7 +24,17 @@ import threading
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 
-__all__ = ["build", "gcu_home", "available", "sdk_root", "simulation"]
+__all__ = [
+    "build",
+    "gcu_home",
+    "available",
+    "sdk_root",
+    "simulation",
+    "sdk_include_dirs",
+    "sdk_library_dirs",
+    "sdk_libraries",
+    "sdk_link_flags",
+]
 
 _LOADED: dict[str, ctypes.CDLL] = {}
 _LOCK = threading.Lock()
@@ -64,6 +74,54 @@ def available() -> bool:
     return os.path.isfile(header) and (
         os.path.isfile(library) or os.path.isfile(library + ".1")
     )
+
+
+# Header subdirectories and libraries every native GCU translation unit needs.
+# They are shared with the custom-operator builder (``tensorplay_gcu.native``),
+# so an out-of-tree kernel is compiled against exactly the same stack as the
+# backend itself instead of a hand-copied set of flags.
+SDK_INCLUDE_SUBDIRS = ("include", "include/gcu")
+SDK_LIBRARY_SUBDIR = "lib"
+SDK_LIBRARIES = ("topsrt", "topsaten", "eccl")
+
+
+def sdk_include_dirs() -> list[str]:
+    """Vendor include directories, empty in host-simulation mode."""
+    if not available():
+        return []
+    home = gcu_home()
+    return [os.path.join(home, sub) for sub in SDK_INCLUDE_SUBDIRS]
+
+
+def sdk_library_dirs() -> list[str]:
+    """Vendor library directories, empty in host-simulation mode."""
+    if not available():
+        return []
+    return [os.path.join(gcu_home(), SDK_LIBRARY_SUBDIR)]
+
+
+def sdk_libraries(*, eccl: bool = False) -> list[str]:
+    """Vendor libraries linked by native code, empty in host-simulation mode."""
+    if not available():
+        return []
+    return [name for name in SDK_LIBRARIES if eccl or name != "eccl"]
+
+
+def sdk_link_flags(*, eccl: bool = False) -> list[str]:
+    """``-L``/``-Wl,-rpath``/``-l`` flags for the installed vendor stack.
+
+    The rpath keeps a separately built custom-operator library loadable after
+    it leaves the build tree; without it a wheel-installed kernel would only
+    resolve ``libtopsaten.so`` while the process happened to inherit the build
+    environment's ``LD_LIBRARY_PATH``.
+    """
+
+    flags: list[str] = []
+    for directory in sdk_library_dirs():
+        flags.append(f"-L{directory}")
+        flags.append(f"-Wl,-rpath,{directory}")
+    flags.extend(f"-l{name}" for name in sdk_libraries(eccl=eccl))
+    return flags
 
 
 def _host_compiler() -> str:
@@ -136,7 +194,6 @@ def build(name: str = "tensorplay_gcu", verbose: bool = False) -> ctypes.CDLL:
     """Compile every native source and load the extension."""
     from tensorplay.utils import cpp_extension
 
-    home = gcu_home()
     sdk = available()
     sources = sorted(
         os.path.join(root, entry)
@@ -150,16 +207,19 @@ def build(name: str = "tensorplay_gcu", verbose: bool = False) -> ctypes.CDLL:
     includes = [_CSRC, _GCU]
     libdirs = list(cpp_extension.library_paths())
     if sdk:
-        includes.append(os.path.join(home, "include"))
-        includes.append(os.path.join(home, "include", "gcu"))
-        libdirs.insert(0, os.path.join(home, "lib"))
+        includes.extend(sdk_include_dirs())
+        for directory in reversed(sdk_library_dirs()):
+            if directory not in libdirs:
+                libdirs.insert(0, directory)
     includes += cpp_extension.include_paths()
 
     define = "" if sdk else "-DTP_GCU_SIMULATION=1"
     include_flags = " ".join(f"-I{path}" for path in includes)
     flags = f"-std=c++20 -O3 -fPIC -pthread -DTP_GCU=1 {define} {include_flags}"
     link_dirs = " ".join(f"-L{path}" for path in libdirs)
-    link_libs = "-lp10" if not sdk else "-lp10 -ltopsrt -ltopsaten -leccl"
+    link_libs = "-lp10" if not sdk else "-lp10 " + " ".join(
+        f"-l{name}" for name in sdk_libraries(eccl=True)
+    )
     link_rpaths = " ".join(f"-Wl,-rpath,{path}" for path in libdirs)
     # Libraries follow the objects: with --as-needed a library listed first
     # is dropped and the shared object ends up with unresolved symbols.

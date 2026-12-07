@@ -14,9 +14,9 @@ body, so the operator stays usable while a specialised kernel is added for
 one case at a time.
 
 In host-simulation builds the C kernel runs its loop on host memory. In a
-device build it reports "not implemented", and the Python kernel keeps the
-reference body; a real accelerator kernel must launch a tiled program against
-the buffer addresses and return `0` only after the launch succeeds.
+device build it builds `topsatenTensor` descriptors over the buffers and
+launches the vendor RMSNorm operator, returning `0` only when the launch
+succeeds; a non-zero status makes the Python kernel keep its reference body.
 
 ## Run
 

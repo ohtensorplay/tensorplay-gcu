@@ -200,7 +200,10 @@ extern "C" TP_GCU_EXPORT int acme_scale_f32(
 The loop above is a host reference for simulation builds. A device build must
 launch a tiled program against the buffer addresses and return `0` only after
 the launch succeeds; a non-zero status makes the Python kernel keep its
-portable body.
+portable body. When the vendor library already provides the operator, build
+`topsatenTensor` descriptors over the buffers and launch it instead of
+re-deriving the chain — `examples/custom_ops/rmsnorm_gcu.cpp` calls
+`topsteRmsNormFwd` this way.
 
 ```python
 import ctypes

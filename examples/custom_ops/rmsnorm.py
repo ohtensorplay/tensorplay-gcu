@@ -40,6 +40,7 @@ def _kernel():
             "acme_rmsnorm_f32",
             [
                 ctypes.c_void_p,  # out
+                ctypes.c_void_p,  # rstd
                 ctypes.c_void_p,  # x
                 ctypes.c_void_p,  # weight
                 ctypes.c_int64,   # rows
@@ -108,8 +109,10 @@ def _rmsnorm_gcu(
     cols = xc.shape[-1]
     rows = xc.numel() // cols
     out = tp.empty_like(xc)
+    rstd = tp.empty(rows, device=xc.device, dtype=tp.float32)
     rc = _kernel()(
         ctypes.c_void_p(out.data_ptr()),
+        ctypes.c_void_p(rstd.data_ptr()),
         ctypes.c_void_p(xc.data_ptr()),
         ctypes.c_void_p(wc.data_ptr()),
         ctypes.c_int64(rows),

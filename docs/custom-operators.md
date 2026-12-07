@@ -127,6 +127,56 @@ In host-simulation mode (`TP_GCU_FORCE_AVAILABLE=1` without the SDK) the
 same sources compile with `-DTP_GCU_SIMULATION=1`, so the tiling and Python
 layers can be exercised on a machine without a card.
 
+Each source is compiled on its own with `-MMD`: the object is rebuilt only when
+the source, a header named by its depfile, the flags, the compiler or
+`libp10` changed. Editing one header recompiles the translation units that
+include it, not every kernel in the library. `native.load_inline` accepts the
+source text directly and uses the same cache:
+
+```python
+kernel = native.load_inline(
+    "acme_inline",
+    r'''
+extern "C" int acme_scale_f32(void* out, const void* x, int64_t n, float f) {
+  // device launch, or a host loop in simulation builds
+  return 0;
+}
+''',
+)
+```
+
+### AOT: `setup.py`
+
+`GCUExtension` and `BuildExtension` are the packaging path. They add the
+TopsRider and `p10` include/library directories, link `libp10`,
+`libtopsrt`, `libtopsaten` (and optionally `libeccl`), and honour
+`define_macros` / `undef_macros`:
+
+```python
+from setuptools import setup
+from tensorplay_gcu.utils.cpp_extension import GCUExtension, BuildExtension
+
+setup(
+    name="acme_gcu_ops",
+    ext_modules=[GCUExtension(
+        "acme_gcu_ops",
+        sources=["csrc/acme_scale.cpp"],
+        eccl=False,
+        extra_compile_args={"cxx": ["-O3", "-DACME_FAST_MATH=1"]},
+    )],
+    cmdclass={"build_ext": BuildExtension},
+)
+```
+
+Both paths share the same per-translation-unit build logic: each object records
+the headers its depfile named, so an edit recompiles only the translation
+units that include the changed header.
+
+For a build system that is neither `setup.py` nor `native.load`,
+`tensorplay_gcu.utils` exposes the pieces: `include_dirs()`,
+`library_dirs()`, `link_flags(eccl=...)`, `load_custom_ops()` and
+`resolve_symbol()`.
+
 ### Path A — exported C symbol (new operators)
 
 This is the recommended path for a brand-new operator. The C kernel takes

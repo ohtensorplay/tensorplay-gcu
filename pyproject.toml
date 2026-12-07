@@ -30,6 +30,7 @@ packages = [
     "tensorplay_gcu.gcu.efficient",
     "tensorplay_gcu.gcu.inductor",
     "tensorplay_gcu.gcu.profiler",
+    "tensorplay_gcu.utils",
 ]
 
 [tool.setuptools.package-data]

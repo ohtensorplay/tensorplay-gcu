@@ -165,7 +165,10 @@ kernel = native.function(
 )
 ```
 
-`native.load` 会自动追加厂商头文件、`-ltopsrt`/`-ltopsaten`、rpath 与构建缓存。
+`native.load` 会自动追加厂商头文件、`-ltopsrt`/`-ltopsaten`、rpath，并按
+每个源文件的 depfile 做增量缓存——改一个头文件只重编包含它的 TU。
+`native.load_inline` 可直接传源码字符串；`GCUExtension` + `BuildExtension`
+提供 `setup.py` AOT 路径，二者共用同一套按 TU 的增量构建逻辑。
 包内附带的 [`tp_gcu_custom_op.h`](tensorplay_gcu/include/tp_gcu_custom_op.h) 提供
 `TP_GCU_LIBRARY_IMPL(NAME)` 用于 dispatcher 注册。预编译的自定义算库可在启动时
 通过 `TENSORPLAY_GCU_CUSTOM_OPS`（`:` 分隔的文件或目录）加载。

@@ -32,22 +32,25 @@ import os
 import warnings
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
+from typing import Any
 
 from . import _build, is_loaded
 
 __all__ = [
     "ENV_CUSTOM_OPS",
     "ENV_CUSTOM_OPS_STRICT",
+    "function",
     "include_dirs",
-    "sdk_include_dirs",
-    "sdk_library_dirs",
-    "sdk_libraries",
-    "sdk_link_flags",
     "load",
-    "load_library",
     "load_custom_op_libraries",
     "load_from_env",
-    "function",
+    "load_inline",
+    "load_library",
+    "resolve_symbol",
+    "sdk_include_dirs",
+    "sdk_libraries",
+    "sdk_library_dirs",
+    "sdk_link_flags",
 ]
 
 ENV_CUSTOM_OPS = "TENSORPLAY_GCU_CUSTOM_OPS"
@@ -160,7 +163,8 @@ def load(
     Args:
         name: Identifier used for the output file and the build cache.
         sources: ``.cpp`` sources.  Each source is rebuilt only when it, a
-            local header, the flags or the compiler change.
+            header named by its depfile, the flags, the compiler or
+            ``libp10`` change.
         extra_cflags / extra_ldflags: Appended after the GCU flags, so a
             caller can add feature defines or link an extra library.
         extra_include_paths: Searched before the vendor and runtime headers.
@@ -201,40 +205,83 @@ def load(
             "custom-kernel sources not found: " + ", ".join(missing)
         )
 
+    from .utils import cpp_extension as ext
+
     includes = [
         os.path.abspath(path)
         for path in _as_path_list(
             extra_include_paths, name="extra_include_paths"
         )
     ]
-    includes.extend(sdk_include_dirs())
-    includes.extend(include_dirs())
-
     # Match the backend build: TP_GCU selects the vendor path, and the
     # simulation define keeps host-only builds working on a machine without
-    # the TopsRider headers.
+    # the TopsRider headers. The extension toolchain adds the SDK, package
+    # and p10 include directories itself.
     cflags = ["-DTP_GCU=1"]
     if not _build.available():
         cflags.append("-DTP_GCU_SIMULATION=1")
     cflags.extend(_as_flag_list(extra_cflags, name="extra_cflags"))
 
-    ldflags = _as_flag_list(extra_ldflags, name="extra_ldflags")
-    ldflags.extend(sdk_link_flags(eccl=link_eccl))
-
-    from tensorplay.utils import cpp_extension
-
-    return cpp_extension.load(
+    return ext.load(
         name,
         source_paths,
         extra_cflags=cflags,
-        extra_ldflags=ldflags,
+        extra_ldflags=_as_flag_list(extra_ldflags, name="extra_ldflags"),
         extra_include_paths=includes,
         build_directory=(
-            None
-            if build_directory is None
-            else os.fspath(build_directory)
+            None if build_directory is None else os.fspath(build_directory)
         ),
         verbose=verbose,
+        is_python_module=False,
+        eccl=link_eccl,
+    )
+
+
+def load_inline(
+    name: str,
+    cpp_sources: str | Sequence[str],
+    *,
+    extra_cflags: Sequence[str] = (),
+    extra_ldflags: Sequence[str] = (),
+    extra_include_paths: Sequence[str | os.PathLike[str]] = (),
+    build_directory: str | os.PathLike[str] | None = None,
+    link_eccl: bool = False,
+    require_backend: bool = True,
+    verbose: bool = False,
+) -> ctypes.CDLL:
+    """Compile source strings into a native custom-kernel library.
+
+    Same contract as :func:`load`, but the sources are text. Each text is
+    written under a content-addressed name so unchanged text reuses the
+    cached object.
+    """
+
+    if not isinstance(name, str) or not name.isidentifier():
+        raise ValueError(
+            f"extension name must be a valid Python identifier, got {name!r}"
+        )
+    if require_backend:
+        _require_backend("building a custom kernel")
+    from .utils import cpp_extension as ext
+
+    cflags = ["-DTP_GCU=1"]
+    if not _build.available():
+        cflags.append("-DTP_GCU_SIMULATION=1")
+    cflags.extend(_as_flag_list(extra_cflags, name="extra_cflags"))
+    return ext.load_inline(
+        name,
+        cpp_sources,
+        extra_cflags=cflags,
+        extra_ldflags=_as_flag_list(extra_ldflags, name="extra_ldflags"),
+        extra_include_paths=_as_path_list(
+            extra_include_paths, name="extra_include_paths"
+        ),
+        build_directory=(
+            None if build_directory is None else os.fspath(build_directory)
+        ),
+        verbose=verbose,
+        is_python_module=False,
+        eccl=link_eccl,
     )
 
 
@@ -317,7 +364,7 @@ def load_custom_op_libraries(
     for path in _expand_entries(entries):
         try:
             loaded.append(load_library(path, require_backend=False))
-        except Exception as exc:  # noqa: BLE001 - one bad library must not
+        except Exception as exc:
             # mask the others when the caller asked for a best-effort load.
             failures.append((path, exc))
             if strict:
@@ -386,3 +433,11 @@ def function(
         fn.argtypes = list(argtypes)
     fn.restype = restype
     return fn
+
+
+def resolve_symbol(symbol: str):
+    """Resolve a function through the global dynamic scope."""
+
+    from .utils import cpp_extension as ext
+
+    return ext.resolve_symbol(symbol)

@@ -174,7 +174,10 @@ kernel = native.function(
 ```
 
 `native.load` adds the vendor include paths, `-ltopsrt`/`-ltopsaten`, the
-rpath and the build cache. The shipped
+rpath and a per-source depfile cache: editing one header recompiles only the
+translation units that include it. `native.load_inline` takes the source text
+directly, and `GCUExtension` + `BuildExtension` provide the `setup.py` path
+over the same build logic. The shipped
 [`tp_gcu_custom_op.h`](tensorplay_gcu/include/tp_gcu_custom_op.h) provides
 `TP_GCU_LIBRARY_IMPL(NAME)` for dispatcher registration. Prebuilt custom-op
 libraries can be loaded at startup from `TENSORPLAY_GCU_CUSTOM_OPS`

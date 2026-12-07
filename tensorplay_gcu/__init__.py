@@ -20,25 +20,30 @@ import ctypes
 import os
 import threading
 
-from . import _build
+from . import _build, utils
+from .utils import BuildExtension, GCUExtension, resolve_symbol
 
 try:
     from importlib.metadata import version as _distribution_version
 
     __version__ = _distribution_version("tensorplay-gcu")
-except Exception:  # a source checkout without installed metadata
+except Exception:  # noqa: BLE001 - a source checkout without installed metadata
     __version__ = "0.1.0"
 
 __all__ = [
+    "BuildExtension",
+    "GCUExtension",
     "__version__",
     "available",
     "gcu_home",
     "is_loaded",
+    "library",
     "load",
     "load_custom_ops",
-    "library",
     "native",
+    "resolve_symbol",
     "simulation",
+    "utils",
 ]
 
 _LOCK = threading.Lock()

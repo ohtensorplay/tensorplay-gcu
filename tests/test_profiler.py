@@ -63,13 +63,20 @@ def test_export_chrome_trace(tmp_path):
 
 
 def test_profiler_surface_matches_core():
+    from tensorplay.profiler._schedule import schedule as core_schedule
+
     from tensorplay_gcu.gcu.profiler import ProfilerAction
 
     assert kineto_available()
     assert ProfilerActivity.CPU in supported_activities()
     step_fn = schedule(wait=0, warmup=1, active=1, repeat=1)
+    expected = core_schedule(wait=0, warmup=1, active=1, repeat=1)
+    # The re-export has to answer exactly like the core for every step,
+    # including the last active step (RECORD vs RECORD_AND_SAVE depends on
+    # the core version the backend is installed against).
+    for step in range(4):
+        assert step_fn(step) == expected(step), step
     assert step_fn(0) == ProfilerAction.WARMUP
-    assert step_fn(1) == ProfilerAction.RECORD
     assert step_fn(2) == ProfilerAction.NONE
 
 

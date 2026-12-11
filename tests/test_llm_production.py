@@ -10,6 +10,7 @@ import tensorplay as tp
 import tensorplay.nn as nn
 import tensorplay.nn.functional as F
 
+from tensorplay_gcu import _build
 from tensorplay_gcu.distributed import ProcessGroupECCL, is_available as dist_available
 from tensorplay_gcu.gcu.amp import GradScaler, autocast
 from tensorplay_gcu.gcu.efficient import (
@@ -25,6 +26,12 @@ from tensorplay_gcu.gcu.efficient import (
 def _ce(logits: tp.Tensor, targets: tp.Tensor, **kwargs) -> tp.Tensor:
     out = F.cross_entropy(logits, targets, **kwargs)
     return out[0] if isinstance(out, tuple) else out
+
+# The host adapter exercises the fused forward paths, but the backward pass
+# needs the device runtime: without the GCU stack the rstd/weight gradient
+# kernels are not registered, so the two end-to-end training checks below
+# would either compare against garbage or abort inside the backward.
+_SIMULATED = _build.available() is False
 
 
 def _reference_rope(x: tp.Tensor, cos: tp.Tensor, sin: tp.Tensor, interleaved: bool = False) -> tp.Tensor:
@@ -276,6 +283,7 @@ def test_attention_flash_efficient_and_gqa():
     assert tp.allclose(vg.grad.cpu(), vg_cpu.grad, atol=2e-3, rtol=2e-3)
 
 
+@pytest.mark.skipif(_SIMULATED, reason="fused LLM backward needs the GCU runtime")
 def test_fused_llm_ops_fwd_bwd():
     # 1. RMSNorm fwd + bwd
     x_cpu = tp.randn(4, 16, 64, requires_grad=True)
@@ -408,6 +416,7 @@ def test_eccl_comm_stream_bf16_and_collectives():
         assert tp.allclose(buf.float().cpu(), tp.tensor([1.5, -2.5, 3.0, 4.0]), atol=1e-2)
 
 
+@pytest.mark.skipif(_SIMULATED, reason="fused LLM backward needs the GCU runtime")
 def test_llama_bf16_training_step():
     """End-to-end LLaMA-style BF16 Transformer block: RMSNorm + RoPE + GQA + SwiGLU + CE + GradScaler + AdamW."""
     tp.gcu.manual_seed(7)

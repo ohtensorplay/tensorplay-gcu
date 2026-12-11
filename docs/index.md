@@ -4,6 +4,9 @@ TensorPlay's Enflame GCU backend: a native, out-of-tree device backend that
 fills TensorPlay's `PrivateUse1` slot for Enflame GCU cards through the
 TopsRider runtime and the vendor operator library.
 
+This manual is also published at <https://www.tensorplay.cn/docs/backends/gcu/>,
+beside the core reference.
+
 ```python
 import tensorplay as tp
 import tensorplay_gcu            # compiles the native part on first load

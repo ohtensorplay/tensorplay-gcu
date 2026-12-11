@@ -338,7 +338,7 @@ specialised GCU kernel at the same time.
 
 ### Measuring
 
-[`benchmarks/custom_ops.py`](../benchmarks/custom_ops.py) reports the
+[`benchmarks/custom_ops.py`](https://github.com/ohtensorplay/tensorplay-gcu/blob/main/benchmarks/custom_ops.py) reports the
 per-call dispatch cost of a one-node custom operator, the latency of the
 fused RMSNorm example and the latency of the same computation built from
 TensorPlay ops:

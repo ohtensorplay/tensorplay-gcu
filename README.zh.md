@@ -4,8 +4,9 @@
 
 <h1 align="center">tensorplay-gcu</h1>
 
-**[TensorPlay]** 的燧原 GCU 设备后端 —— 一个原生、树外的设备后端，通过
-TopsRider SDK、算子库与 ECCL，让 TensorPlay 运行在燧原 GCU 加速器上。
+**[TensorPlay]** 的燧原 GCU 原生加速后端 —— 隶属
+[TensorPlay Mega](https://www.tensorplay.cn/zh-CN/) 开放全栈（轻装上阵，直抵前沿），通过
+TopsRider SDK、算子库与 ECCL 让 TensorPlay 流畅运行在燧原 GCU 加速器上。
 
 ```python
 import tensorplay as tp
@@ -18,9 +19,15 @@ print(y.item())
 
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue)](https://www.python.org/)
-[![TensorPlay](https://img.shields.io/badge/powered%20by-TensorPlay-orange)](https://github.com/lexing-2026/TensorPlay)
+[![TensorPlay](https://img.shields.io/badge/powered%20by-TensorPlay-orange)](https://github.com/bluemoon-o2/TensorPlay)
 
-<p align="center"><a href="./README.md">English</a> · <a href="./README.zh.md"><strong>中文</strong></a></p>
+<p align="center">
+  <a href="./README.md">English</a> ·
+  <a href="./README.zh.md"><strong>中文</strong></a> ·
+  <a href="https://www.tensorplay.cn/docs/backends/gcu/">后端手册</a> ·
+  <a href="https://www.tensorplay.cn/zh-CN/">官网</a> ·
+  <a href="https://mega.tensorplay.cn/">MegaHub</a>
+</p>
 
 ---
 
@@ -253,5 +260,5 @@ pytest tests
 *燧原科技与燧原 Logo 是燧原科技（Enflame Technology Co., Ltd.）的商标；本项目与
 燧原科技无从属关系，亦未获其背书。*
 
-[TensorPlay]: https://github.com/lexing-2026/TensorPlay
-[Adding a device backend]: https://github.com/lexing-2026/TensorPlay/blob/main/docs/source/notes/backends.md
+[TensorPlay]: https://github.com/bluemoon-o2/TensorPlay
+[Adding a device backend]: https://github.com/bluemoon-o2/TensorPlay/blob/main/docs/source/notes/backends.md

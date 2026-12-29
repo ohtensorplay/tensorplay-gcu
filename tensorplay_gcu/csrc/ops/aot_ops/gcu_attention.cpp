@@ -273,11 +273,13 @@ Tensor make_scalar_i64_device(int64_t value, int device_index) {
 Tensor scaled_dot_product_attention_kernel(
     const Tensor& query, const Tensor& key, const Tensor& value,
     const std::optional<Tensor>& attn_mask, double dropout_p, bool is_causal,
-    std::optional<double> scale, bool enable_gqa) {
+    std::optional<double> scale, bool enable_gqa,
+    std::optional<double> softcap) {
     check(query.dim() >= 2 && key.dim() >= 2, "attention needs at least two dimensions");
+    const bool has_softcap = softcap.has_value() && *softcap > 0.0;
 
 #if !defined(TP_GCU_SIMULATION)
-    if (direct_launches_enabled() &&
+    if (direct_launches_enabled() && !has_softcap &&
         supported(query) && supported(key) && supported(value)) {
         Tensor q_c = ensure_dense(query);
         Tensor k_c = ensure_dense(key);
@@ -311,15 +313,17 @@ Tensor scaled_dot_product_attention_kernel(
 
     return cpu_fallback::kernel<"scaled_dot_product_attention",
                                 tensorplay::kernel_signatures::scaled_dot_product_attention>(
-        query, key, value, attn_mask, dropout_p, is_causal, scale, enable_gqa);
+        query, key, value, attn_mask, dropout_p, is_causal, scale, enable_gqa, softcap);
 }
 
 std::tuple<Tensor, Tensor, Tensor> scaled_dot_product_attention_backward_kernel(
     const Tensor& grad_output, const Tensor& query, const Tensor& key, const Tensor& value,
     const std::optional<Tensor>& attn_mask, double dropout_p, bool is_causal,
-    std::optional<double> scale, bool enable_gqa) {
+    std::optional<double> scale, bool enable_gqa, std::optional<double> softcap) {
+    const bool has_softcap = softcap.has_value() && *softcap > 0.0;
 #if !defined(TP_GCU_SIMULATION)
-    if (direct_launches_enabled() && query.dim() == 4 && key.dim() == 4 && value.dim() == 4 &&
+    if (direct_launches_enabled() && !has_softcap &&
+        query.dim() == 4 && key.dim() == 4 && value.dim() == 4 &&
         dropout_p == 0.0 && supported(grad_output) && supported(query) &&
         supported(key) && supported(value)) {
         return device_sdpa_bwd(grad_output, query, key, value, attn_mask, is_causal, scale, enable_gqa);
@@ -328,7 +332,7 @@ std::tuple<Tensor, Tensor, Tensor> scaled_dot_product_attention_backward_kernel(
     return cpu_fallback::kernel<
         "scaled_dot_product_attention_backward",
         tensorplay::kernel_signatures::scaled_dot_product_attention_backward>(
-        grad_output, query, key, value, attn_mask, dropout_p, is_causal, scale, enable_gqa);
+        grad_output, query, key, value, attn_mask, dropout_p, is_causal, scale, enable_gqa, softcap);
 }
 
 std::tuple<Tensor, Tensor> sdpa_with_lse_kernel(
@@ -370,14 +374,16 @@ std::tuple<Tensor, Tensor, Tensor> sdpa_backward_with_lse_kernel(
 std::tuple<Tensor, Tensor, Tensor, Tensor, SymInt, SymInt, Tensor, Tensor, Tensor>
 sdpa_flash_kernel(const Tensor& query, const Tensor& key, const Tensor& value,
                   double dropout_p, bool is_causal, bool return_debug_mask,
-                  std::optional<double> scale) {
+                  std::optional<double> scale, std::optional<double> softcap) {
     const int dev = query.device().is_privateuse1()
         ? static_cast<int>(query.device().index()) : current_device();
     const int64_t max_q = query.dim() >= 2 ? query.sizes()[query.dim() - 2] : 0;
     const int64_t max_k = key.dim() >= 2 ? key.sizes()[key.dim() - 2] : 0;
+    const bool has_softcap = softcap.has_value() && *softcap > 0.0;
 
 #if !defined(TP_GCU_SIMULATION)
-    if (direct_launches_enabled() && query.dim() == 4 && key.dim() == 4 && value.dim() == 4 &&
+    if (direct_launches_enabled() && !has_softcap &&
+        query.dim() == 4 && key.dim() == 4 && value.dim() == 4 &&
         supported(query) && supported(key) && supported(value)) {
         Tensor q_c = ensure_dense(query);
         Tensor k_c = ensure_dense(key);
@@ -432,7 +438,7 @@ sdpa_flash_kernel(const Tensor& query, const Tensor& key, const Tensor& value,
     return cpu_fallback::kernel<
         "_scaled_dot_product_flash_attention",
         tensorplay::kernel_signatures::_scaled_dot_product_flash_attention>(
-        query, key, value, dropout_p, is_causal, return_debug_mask, scale);
+        query, key, value, dropout_p, is_causal, return_debug_mask, scale, softcap);
 }
 
 std::tuple<Tensor, Tensor, Tensor> sdpa_flash_backward_kernel(
@@ -440,9 +446,11 @@ std::tuple<Tensor, Tensor, Tensor> sdpa_flash_backward_kernel(
     const Tensor& out, const Tensor& logsumexp, const Tensor& cum_seq_q,
     const Tensor& cum_seq_k, int64_t max_q, int64_t max_k, double dropout_p,
     bool is_causal, const Tensor& philox_seed, const Tensor& philox_offset,
-    std::optional<double> scale) {
+    std::optional<double> scale, std::optional<double> softcap) {
+    const bool has_softcap = softcap.has_value() && *softcap > 0.0;
 #if !defined(TP_GCU_SIMULATION)
-    if (direct_launches_enabled() && query.dim() == 4 && key.dim() == 4 && value.dim() == 4 &&
+    if (direct_launches_enabled() && !has_softcap &&
+        query.dim() == 4 && key.dim() == 4 && value.dim() == 4 &&
         supported(grad_out) && supported(query) && supported(key) && supported(value)) {
         if (!is_gcu300()) {
             Tensor go_c = ensure_dense(grad_out);
@@ -481,7 +489,7 @@ std::tuple<Tensor, Tensor, Tensor> sdpa_flash_backward_kernel(
         "_scaled_dot_product_flash_attention_backward",
         tensorplay::kernel_signatures::_scaled_dot_product_flash_attention_backward>(
         grad_out, query, key, value, out, logsumexp, cum_seq_q, cum_seq_k,
-        max_q, max_k, dropout_p, is_causal, philox_seed, philox_offset, scale);
+        max_q, max_k, dropout_p, is_causal, philox_seed, philox_offset, scale, softcap);
 }
 
 std::tuple<Tensor, Tensor, Tensor, Tensor> sdpa_efficient_kernel(

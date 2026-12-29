@@ -32,9 +32,6 @@ def register_backend(name: str = "gcu") -> bool:
     candidate = getattr(tp, "compiler", None)
     registrar = getattr(candidate, "register_backend", None)
     if registrar is None:
-        candidate = getattr(tp, "_stax", None)
-        registrar = getattr(candidate, "register_backend", None)
-    if registrar is None:
         return False
     try:
         registrar(name, backend)

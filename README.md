@@ -47,9 +47,24 @@ for Enflame GCU:
 - the device is spelled `"gcu"` in TensorPlay (`tp.ones(3, device="gcu")`).
 
 Around the kernels, the backend registers the device runtime, streams and
-events, graph capture, per-device random generators, autocast and loss
-scaling, profiler hooks, the `eccl` distributed backend and the
-`transfer_to_gcu` migration helper.
+events, graph capture (`GCUGraph`), per-device random generators, autocast and
+loss scaling, profiler hooks, the `eccl` distributed backend, the
+`transfer_to_gcu` migration helper, and **TensorPlay Layer 0 Mega contracts**
+(`tensorplay_gcu.mega_ops`):
+
+- all **13 canonical `tensorplay.ops.mega` primitives** routed to TopsRider
+  native fused hooks (`tp_gcu_fused_add_rms_norm`, `tp_gcu_fused_swiglu`,
+  `tp_gcu_fused_rope`, FP8 quant/dequant, native GCU ops) with portable
+  fallbacks;
+- **`GCUGraph`** registered onto `tp.accelerator.Graph(device="gcu")`;
+- non-throwing **VMM capability probe** registered onto `tensorplay.nn.cache`
+  (automatically selecting `SlabPagedCache` when VMM paging is absent);
+- **`"gcu"` serve backend** registered onto `tensorplay.serve.GraphRuntime`
+  (`backend="auto"`).
+
+See [`benchmarks/bench_mega_ops_bringup.py`](benchmarks/bench_mega_ops_bringup.py)
+for reproducible GCU400 Layer 0 verification and `tp_observability` evidence
+logging.
 
 The native sources ship inside the wheel and are compiled against the
 installed TopsRider SDK the first time the backend is loaded, then cached

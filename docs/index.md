@@ -25,9 +25,12 @@ print(y.item())
 - the device spelled `"gcu"` (`tp.ones(3, device="gcu")`).
 
 Around the kernels the backend registers the device runtime, streams and
-events, graph capture, per-device random generators, autocast and loss
-scaling, profiler hooks, the `eccl` distributed backend and the
-`transfer_to_gcu` migration helper.
+events, graph capture (`GCUGraph`), per-device random generators, autocast and
+loss scaling, profiler hooks, the `eccl` distributed backend, the
+`transfer_to_gcu` migration helper, and TensorPlay Layer 0 contracts
+(`tensorplay_gcu.mega_ops`: 13 `tensorplay.ops.mega` primitives, `GCUGraph`
+via `tp.accelerator.Graph`, non-throwing VMM probe with `SlabPagedCache`
+fallback, and `"gcu"` backend for `tensorplay.serve.GraphRuntime`).
 
 The native sources ship inside the wheel and are compiled against the
 installed TopsRider SDK the first time the backend loads, then cached under
@@ -57,6 +60,7 @@ print(z.cpu().shape, float(loss.cpu()))
 
 - [Installation](installation.md) — TopsRider, environment, verification
 - [Operations](operations.md) — what runs on the card, what falls back
+- [Custom operators](custom-operators.md) — `library`, `native`, and TopsRider extensions
 - [Distributed](distributed.md) — `eccl` collectives
 
 Source, issues and releases live at

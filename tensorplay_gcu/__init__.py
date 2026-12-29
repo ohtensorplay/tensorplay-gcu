@@ -40,6 +40,7 @@ __all__ = [
     "library",
     "load",
     "load_custom_ops",
+    "mega_ops",
     "native",
     "resolve_symbol",
     "simulation",
@@ -252,6 +253,13 @@ def load(verbose: bool = False) -> None:
 
         _native.load_from_env()
 
+        try:
+            from . import mega_ops as _mega_ops
+
+            _mega_ops.register_mega_backend()
+        except Exception:
+            pass
+
 
 def load_custom_ops(*paths: str, strict: bool = True) -> None:
     """Load prebuilt native custom-operator libraries.
@@ -278,13 +286,26 @@ def __getattr__(name: str):
     # Keep ``import tensorplay_gcu`` cheap: the custom-op helpers are loaded
     # only when the caller reaches for them, after ``load()`` has named the
     # device and registered the backend.
-    if name in ("library", "native"):
+    if name in ("library", "mega_ops", "native"):
         import importlib
 
         module = importlib.import_module(f"{__name__}.{name}")
         globals()[name] = module
         return module
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def _register_layer0_hooks_on_import() -> None:
+    """Register Layer 0 GCU hooks on import without requiring TopsRider hardware."""
+    try:
+        from . import mega_ops as _mega_ops
+
+        _mega_ops.register_mega_backend()
+    except Exception:
+        pass
+
+
+_register_layer0_hooks_on_import()
 
 
 def _autoload() -> None:

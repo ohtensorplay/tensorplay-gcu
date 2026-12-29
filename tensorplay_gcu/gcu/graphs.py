@@ -25,16 +25,38 @@ class GCUGraph:
     def __init__(self, device=None) -> None:
         self.device = runtime._index(device)
         self._handle = _library().tp_gcu_graph_create()
+        self._pool = None
         if not self._handle:
             raise RuntimeError("could not create a GCU graph")
 
+    def capture_begin(self, pool=None, capture_error_mode="global", stream=None) -> None:
+        del capture_error_mode, stream
+        self._pool = pool
+        _library().tp_gcu_graph_begin_capture(self.device)
+
+    def capture_end(self) -> None:
+        _library().tp_gcu_graph_end_capture(self._handle)
+
+    def pool(self):
+        return self._pool
+
+    def reset(self) -> None:
+        handle = getattr(self, "_handle", None)
+        if handle:
+            try:
+                _library().tp_gcu_graph_destroy(handle)
+            except Exception:
+                pass
+            self._handle = None
+
     @contextmanager
     def capture(self, device=None):
-        _library().tp_gcu_graph_begin_capture(self.device)
+        del device
+        self.capture_begin()
         try:
             yield self
         finally:
-            _library().tp_gcu_graph_end_capture(self._handle)
+            self.capture_end()
 
     def replay(self) -> None:
         _library().tp_gcu_graph_replay(self._handle)

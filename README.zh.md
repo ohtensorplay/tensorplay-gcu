@@ -41,9 +41,19 @@ TensorPlay 为框架之外的加速器保留了一个树外设备槽（`PrivateU
 - 尚无 GCU 内核的算子通过通用回退在**主机**上执行，因此模型从第一天起就能端到端运行；
 - 设备在 TensorPlay 中写作 `"gcu"`（`tp.ones(3, device="gcu")`）。
 
-围绕内核，后端还注册了设备运行时、Stream 与 Event、图捕获、每设备随机数生成器、
-自动混合精度与损失缩放、性能分析钩子、`eccl` 分布式后端，以及 `transfer_to_gcu`
-迁移辅助。
+围绕内核，后端还注册了设备运行时、Stream 与 Event、图捕获（`GCUGraph`）、
+每设备随机数生成器、自动混合精度与损失缩放、性能分析钩子、`eccl` 分布式后端、
+`transfer_to_gcu` 迁移辅助，以及 **TensorPlay Layer 0 Mega 统一契约**
+（`tensorplay_gcu.mega_ops`）：
+
+- 注册全部 **13 个 `tensorplay.ops.mega` 标准原语**（绑定 TopsRider 原生融合核
+  `tp_gcu_fused_add_rms_norm` / `tp_gcu_fused_swiglu` / `tp_gcu_fused_rope` 等，并带可移植默认回退）；
+- 将 **`GCUGraph`** 注册至 `tp.accelerator.Graph(device="gcu")`；
+- 将非抛错 **VMM 探测钩子**注册至 `tensorplay.nn.cache`（自动降级到 `SlabPagedCache`）；
+- 将 **`"gcu"` 推理后端**注册至 `tensorplay.serve.GraphRuntime`（`backend="auto"`）。
+
+可复现的 GCU400 Layer 0 验证与 `tp_observability` 证据记录脚本见
+[`benchmarks/bench_mega_ops_bringup.py`](benchmarks/bench_mega_ops_bringup.py)。
 
 原生源码随 wheel 一起分发，首次加载后端时针对已安装的 TopsRider SDK 编译，并缓存到
 `~/.cache/tensorplay_extensions`。
